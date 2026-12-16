@@ -81,7 +81,9 @@ def adaugaMonetare(monetare):
         # si cand un monetar urmator crapa, erorile celor dinainte trebuie sa ajunga la om
         if erori:
             # sortate: Gesto dedubleaza si pe corp
-            util.report_problem(f'Eroare export monetar {monetare[0]["branch"]}', "\n".join(sorted(erori)), hours=2)
+            zi = datetime.datetime.fromtimestamp(monetare[0]["dateBegin"])
+            subject = f'Eroare export monetar {monetare[0]["branch"]} din {zi:%d.%m.%Y} la {winmentor.companyName}'
+            util.report_problem(subject, "\n".join(sorted(erori)), hours=2)
 
     return all(results)
 
