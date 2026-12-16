@@ -2306,6 +2306,33 @@ class WinMentor(object):
         return True
 
 
+    # N din Item_N al liniilor de monetar agregate pe TVA
+    NUMAR_LINIE_AGREGATA = {"G_PROD_9": 1, "G_MARF_9": 2, "G_MARF_19": 3, "G_PROD_19": 4}
+
+
+    def descrieErorileMonetarului(self, errors, gestoData, opDate, articoleWMDoc):
+        """Cate o linie pentru fiecare eroare WinMentor, cu POS-ul, ziua si articolul din Item_N.
+
+        Item_N e al N-lea articol trimis de importaMonetare, iar la liniile agregate pe TVA
+        cel cu numarul dat de NUMAR_LINIE_AGREGATA."""
+        articole = {}
+        for idx, item in enumerate(articoleWMDoc, start=1):
+            if "code" in item:
+                articole[idx] = f'{item["code"]} {item.get("name", "")}'
+            else:
+                cod = item["codExternArticol"]
+                articole[self.NUMAR_LINIE_AGREGATA.get(cod[:cod.rfind("_")])] = cod
+
+        linii = []
+        for error in errors:
+            match = re.search(r";Item_(\d+)(;|$)", error)
+            articol = articole.get(int(match.group(1))) if match else None
+            context = [gestoData["pos_name"], f"{opDate:%d.%m.%Y}"] + ([articol] if articol else [])
+            linii.append(f'{", ".join(context)}: {error}')
+
+        return linii
+
+
     def importaMonetare(self, **kwargs):
         '''
         @param items: array produse; fiecare produs e un dict cu urmatoarele posibile chei:
@@ -2422,11 +2449,7 @@ class WinMentor(object):
                     txtWMDoc += f"Item_{idx}_TipContabil={item["tip_contabil"]}\n"
 
         else:
-            prodIdx = {}
-            prodIdx["G_PROD_9"] = 1
-            prodIdx["G_MARF_9"] = 2
-            prodIdx["G_MARF_19"] = 3
-            prodIdx["G_PROD_19"] = 4
+            prodIdx = self.NUMAR_LINIE_AGREGATA
 
             for item in items:
                 txtProd = self._dictToColonList(keys, item)
@@ -2451,7 +2474,9 @@ class WinMentor(object):
 
 
     @decorators.time_log
-    def addMonetare(self, gestoData):
+    def addMonetare(self, gestoData, erori):
+        """@param erori: aici se adauga cate o linie pentru fiecare eroare cu care WinMentor refuza
+        monetarul; apelantul le raporteaza pe toate intr-un singur mail."""
         start = datetime.datetime.now()
 
         self.logger.debug("\n%s",
@@ -2602,9 +2627,8 @@ class WinMentor(object):
                 self.logger.info("SUCCESS: Adaugare monetar")
                 ret = True
             else:
-                subject = f'Eroare export monetar {gestoData["branch"]}'
-
-                util.report_problem(subject, repr(self.getListaErori()), hours=2)
+                errors = self.getListaErori() or ["WinMentor a refuzat monetarul fara sa spuna de ce"]
+                erori.extend(self.descrieErorileMonetarului(errors, gestoData, opDate, articoleWMDoc))
 
                 ret = False
 
