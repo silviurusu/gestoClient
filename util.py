@@ -563,6 +563,17 @@ def report_problem(subject, body, hours, emails=None, verify_text=True):
     return r.json()["ngp"]
 
 
+def coduri_dublate(products):
+    """{cod: [articole]} pentru codurile puse pe mai multe articole din nomenclatorul WinMentor.
+
+    Articolele fara cod nu conteaza: nu se pot exporta."""
+    articole = {}
+    for product in products:
+        articole.setdefault(product["CodExternIntern"], []).append(product)
+
+    return {cod: lista for cod, lista in articole.items() if cod and len(lista) > 1}
+
+
 def wmi_creation_datetime(raw):
     """CreationDate din WMI: YYYYMMDDHHMMSS.ffffff urmat de decalajul fata de UTC, in minute.
 

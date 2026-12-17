@@ -198,6 +198,8 @@ class WinMentor(object):
         self.missingDefaultGest = {}
         self.productsMissingWMCodes =[]
         self.missingWMCodes = {}
+        self.coduriDublate = {}
+        self.coduriDublateExportate = {}
         self.allowMissingDefaultGest = util.getCfgVal("products", "allowMissingDefaultGest")
 
 
@@ -350,7 +352,7 @@ class WinMentor(object):
                         }
 
             elif self.companyName not in ["SC Pan Partener Spedition Arg SRL", 'S.C. Kattana Black SRL'] \
-                    and self.getProduct(item["winMentorCode"])["GestImplicita"] == "" \
+                    and self.getProducts()[item["winMentorCode"]]["GestImplicita"] == "" \
                     and item["winMentorCode"] not in self.allowMissingDefaultGest:
                 ret = False
                 if item["code"] not in self.missingDefaultGest:
@@ -476,6 +478,7 @@ class WinMentor(object):
         self.logger.debug("products count: {}".format(len(ret)))
 
         self.products = ret
+        self.coduriDublate = util.coduri_dublate(products)
         # self.logger.info(f"products: {products}")
 
 
@@ -487,8 +490,15 @@ class WinMentor(object):
 
 
     def getProduct(self, id):
+        """Articolul cu codul dat, pentru un document care se exporta.
+
+        Un cod pus pe mai multe articole e retinut pentru sendCoduriDublateMail; cine doar
+        consulta nomenclatorul foloseste getProducts()."""
         if self.products is None:
             self.getNomenclatorArticole()
+
+        if id in self.coduriDublate:
+            self.coduriDublateExportate[id] = self.coduriDublate[id]
 
         return self.products[id]
 
@@ -965,6 +975,20 @@ class WinMentor(object):
             })
 
             util.report_problem(subject, html_part, hours=2, emails=util.getCfgVal("client", "notificationEmails"))
+
+
+    def sendCoduriDublateMail(self):
+        """Cate o problema pentru fiecare cod dublat folosit in documentele exportate."""
+        for cod, articole in self.coduriDublateExportate.items():
+            subject = f"Codul {cod} este pe mai multe articole in WinMentor la {self.companyName}"
+            body = "\n".join(
+                [f"Codul {cod} apare in documentele exportate, dar in WinMentor este pus pe {len(articole)} articole:"]
+                + [f'- {articol["Denumire"]} ({articol["DenUM"]})' for articol in articole]
+                + ["Documentul poate fi refuzat sau poate intra pe articolul gresit. "
+                   "Lasati codul doar pe articolul corect."]
+            )
+
+            util.report_problem(subject, body, hours=24, emails=util.getCfgVal("client", "notificationEmails"))
 
 
     def sendPartnersMail(self):

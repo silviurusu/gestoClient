@@ -647,3 +647,17 @@ def test_orarul_la_nadiniere_preia_documentele_marcate_manual():
     """Avizele La Nadiniere nu se marcheaza automat la procesare: pleaca spre WinMentor
     doar cele marcate din Gesto, pe care le aduce --markedForWinMentorExport."""
     assert "--markedForWinMentorExport=1" in orar_firma("La Nadiniere")["export"]["args"]
+
+
+def test_coduri_dublate_pastreaza_doar_codurile_de_pe_mai_multe_articole():
+    slanina = {"CodExternIntern": "G_292", "Denumire": "SLANINA CU CARNE", "DenUM": "Kg"}
+    fusilli = {"CodExternIntern": "G_292", "Denumire": "CUCINA FUSILLI", "DenUM": "Buc"}
+    aripi = {"CodExternIntern": "G_31", "Denumire": "ARIPI DE PUI", "DenUM": "Kg"}
+
+    assert util.coduri_dublate([slanina, aripi, fusilli]) == {"G_292": [slanina, fusilli]}
+
+
+def test_coduri_dublate_ignora_articolele_fara_cod():
+    fara_cod = {"CodExternIntern": "", "Denumire": "DOZA", "DenUM": "Buc"}
+
+    assert util.coduri_dublate([fara_cod, dict(fara_cod)]) == {}

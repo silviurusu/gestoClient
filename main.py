@@ -928,6 +928,7 @@ def main():
             winmentor.sendNewProductsMail()
             winmentor.sendPartnersMail()
             winmentor.sendIncorrectWinMentorProductsMail()
+            winmentor.sendCoduriDublateMail()
 
         return settings.EXIT_OK
 
