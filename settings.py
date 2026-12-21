@@ -17,6 +17,8 @@ TASK_FINISHED="Taskul s-a terminat cu succes"
 # ultimul rand de substanta dintr-o rulare care n-a gasit nimic de exportat; dupa el
 # curata delete_empty_trace_files jurnalul rularii
 NOTHING_TO_EXPORT="Nu sunt operatii marcate pentru export in WinMentor"
+# la fel, pentru rapoartele de exportat; o rulare le scrie pe cele ale cererilor pe care le-a facut
+NO_REPORTS_TO_EXPORT="Nu sunt rapoarte de exportat in WinMentor"
 # inceputul randului cu care o rulare se retrage fiindca DocImpServer face un import in curs, sub
 # pragul rularii; nu contine DOC_IMP_SERVER_RUNNING, marcajul alarmei pe care watchdog-ul o ocoleste
 DOC_IMP_SERVER_BUSY="DocImpServer ruleaza de "

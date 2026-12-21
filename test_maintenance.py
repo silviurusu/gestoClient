@@ -18,6 +18,8 @@ RULARE_GOALA = (
     "{terminat}\n"
 ).format(nimic=settings.NOTHING_TO_EXPORT, terminat=settings.TASK_FINISHED)
 
+RULARE_FARA_RAPOARTE = RULARE_GOALA.replace(settings.NOTHING_TO_EXPORT, settings.NO_REPORTS_TO_EXPORT)
+
 RULARE_RETRASA = (
     "2026-12-21 10:03:01 INFO main START\n"
     "2026-12-21 10:03:02 INFO main {ocupat}87 s, sub pragul de 600 s\n"
@@ -52,6 +54,15 @@ def cu_folderul_de_jurnale(monkeypatch, folder):
 def test_rularea_goala_veche_se_sterge(tmp_path, monkeypatch):
     cu_folderul_de_jurnale(monkeypatch, tmp_path)
     veche = jurnal(tmp_path, "2026_12_21__10_02.log", RULARE_GOALA, de_cate_minute=90)
+
+    maintenance.delete_empty_trace_files(minutes_ago=60)
+
+    assert not veche.exists()
+
+
+def test_rularea_fara_rapoarte_de_exportat_veche_se_sterge(tmp_path, monkeypatch):
+    cu_folderul_de_jurnale(monkeypatch, tmp_path)
+    veche = jurnal(tmp_path, "2026_12_21__10_02.log", RULARE_FARA_RAPOARTE, de_cate_minute=90)
 
     maintenance.delete_empty_trace_files(minutes_ago=60)
 
