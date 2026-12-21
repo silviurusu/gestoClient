@@ -442,8 +442,13 @@ def test_rularea_cu_raport_gasit_nu_e_marcata(gesto, monkeypatch, caplog):
     raport_gasit(gesto)
 
     with caplog.at_level(logging.INFO):
-        ruleaza_export_complet(monkeypatch, gesto, ["--markedForWinMentorExport=1", "--exportWinMentorData=1"])
+        exit_code, porniri = ruleaza_export_complet(
+            monkeypatch, gesto, ["--markedForWinMentorExport=1", "--exportWinMentorData=1"])
 
+    # rularea s-a terminat bine si raportul a fost exportat; fara asta, lipsa marcajului ar putea
+    # veni dintr-o eroare, nu din faptul ca rularea a exportat ceva
+    assert exit_code == settings.EXIT_OK
+    assert "ret: True" in caplog.text
     assert settings.NOTHING_TO_EXPORT not in caplog.text
 
 
@@ -464,3 +469,83 @@ def test_doar_exportul_din_Gesto_se_marcheaza_ca_rulare_goala():
     assert main.only_gesto_export_requested(
         [("--markedForWinMentorExport", "1"), ("--importAvize", "1")]) is False
     assert main.only_gesto_export_requested([("--branches", "Andalusia")]) is False
+
+
+@pytest.mark.parametrize("rezultate_gesto, asteptat", [
+    ([True], settings.RUN_RESULT_EMPTY),
+    ([True, True], settings.RUN_RESULT_EMPTY),
+    ([True, False], settings.RUN_RESULT_NOT_EMPTY),
+    ([False, True], settings.RUN_RESULT_NOT_EMPTY),
+    ([False], settings.RUN_RESULT_NOT_EMPTY),
+    ([None, False], settings.RUN_RESULT_NOT_EMPTY),
+    ([True, None], settings.RUN_RESULT_EMPTY),
+    ([], None),
+])
+def test_rezultatul_rularii_e_gol_sau_nu_dupa_ce_a_gasit_in_Gesto(rezultate_gesto, asteptat):
+    assert main.run_result(rezultate_gesto) == asteptat
+
+
+def rezultat_scris(caplog):
+    return [rezultat for rezultat in (settings.RUN_RESULT_EMPTY, settings.RUN_RESULT_NOT_EMPTY)
+            for _ in range(caplog.text.count(rezultat))]
+
+
+def test_pre_verificarea_fara_nimic_scrie_la_final_ca_rularea_e_goala(gesto, monkeypatch, caplog):
+    raspunde_cu(gesto, 0)
+
+    with caplog.at_level(logging.INFO):
+        ruleaza_main(monkeypatch, gesto, ["--markedForWinMentorExport=1"])
+
+    assert rezultat_scris(caplog) == [settings.RUN_RESULT_EMPTY]
+
+
+def test_rularea_completa_fara_nimic_scrie_la_final_ca_e_goala(gesto, monkeypatch, caplog):
+    raspunde_cu(gesto, 0)
+
+    with caplog.at_level(logging.INFO):
+        ruleaza_export_complet(monkeypatch, gesto, ["--markedForWinMentorExport=1", "--exportWinMentorData=1"])
+
+    assert rezultat_scris(caplog) == [settings.RUN_RESULT_EMPTY]
+
+
+def test_rularea_cu_raport_gasit_scrie_la_final_ca_nu_e_goala(gesto, monkeypatch, caplog):
+    raspunde_cu(gesto, 0)
+    raport_gasit(gesto)
+
+    with caplog.at_level(logging.INFO):
+        ruleaza_export_complet(monkeypatch, gesto, ["--markedForWinMentorExport=1", "--exportWinMentorData=1"])
+
+    assert rezultat_scris(caplog) == [settings.RUN_RESULT_NOT_EMPTY]
+
+
+def test_rularea_cu_operatii_gasite_scrie_la_final_ca_nu_e_goala(gesto, monkeypatch, caplog):
+    raspunde_cu(gesto, 2)
+
+    with caplog.at_level(logging.INFO):
+        ruleaza_export_complet(monkeypatch, gesto, ["--markedForWinMentorExport=1", "--exportWinMentorData=1"])
+
+    assert rezultat_scris(caplog) == [settings.RUN_RESULT_NOT_EMPTY]
+
+
+def test_rularea_retrasa_pentru_DocImpServer_ocupat_scrie_ca_e_goala(gesto, monkeypatch, caplog):
+    pornit_acum_o_minute = datetime.datetime.now() - datetime.timedelta(minutes=1)
+
+    with caplog.at_level(logging.INFO):
+        ruleaza_main(monkeypatch, gesto, ["--markedForWinMentorExport=1"],
+                     docimpserver_pornit_la=pornit_acum_o_minute)
+
+    assert rezultat_scris(caplog) == [settings.RUN_RESULT_EMPTY]
+
+
+def test_rezultatul_e_ultimul_rand_de_substanta_inainte_de_inchiderea_rularii(gesto, monkeypatch, caplog):
+    raspunde_cu(gesto, 0)
+
+    with caplog.at_level(logging.INFO):
+        ruleaza_export_complet(monkeypatch, gesto, ["--markedForWinMentorExport=1", "--exportWinMentorData=1"])
+
+    mesaje = [record.getMessage() for record in caplog.records if record.name == "main"]
+
+    # dupa rezultat vin doar liniile de inchidere din finally: END si durata
+    assert mesaje[-3] == settings.RUN_RESULT_EMPTY
+    assert mesaje[-2] == "END"
+    assert mesaje[-1].startswith("<<< main() - duration")
