@@ -51,13 +51,16 @@ def is_empty_run_log(file_path):
 
 
 @decorators.time_log
-def delete_empty_trace_files(minutes_ago):
+def delete_empty_trace_files(minutes_ago, hours_back=None):
     """Sterge jurnalele rularilor care n-au gasit nimic de exportat si sunt mai vechi de `minutes_ago`.
 
-    Cele recente raman: watchdog-ul cauta un jurnal incheiat cu succes mai nou de fereastra lui."""
+    Cele recente raman: watchdog-ul cauta un jurnal incheiat cu succes mai nou de fereastra lui.
+    Cu `hours_back` se uita doar la ce s-a scris in ultimele ore, ca jobul orar sa nu deschida de
+    fiecare data tot folderul; fara el trece prin tot, ca plasa zilnica."""
     start_time = datetime.datetime.now()
     cutoff_date = start_time - datetime.timedelta(minutes=minutes_ago)
-    logging.info(f"Cutoff date: {cutoff_date}.")
+    oldest_date = None if hours_back is None else start_time - datetime.timedelta(hours=hours_back)
+    logging.info(f"Cutoff date: {cutoff_date}, oldest date: {oldest_date}.")
 
     folder_path = util.getCfgVal("gesto", "trace_folder")
     deleted = 0
@@ -66,7 +69,9 @@ def delete_empty_trace_files(minutes_ago):
         file_path = os.path.join(folder_path, file_name)
         modified = datetime.datetime.fromtimestamp(os.path.getmtime(file_path))
 
-        if modified < cutoff_date and is_empty_run_log(file_path):
+        if modified < cutoff_date \
+        and (oldest_date is None or modified >= oldest_date) \
+        and is_empty_run_log(file_path):
             os.remove(file_path)
             deleted += 1
 
