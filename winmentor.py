@@ -20,6 +20,10 @@ import settings
 from decimal import Decimal, ROUND_HALF_UP
 import decorators
 
+# Peste numerele retururilor, dar sub 10.000.000 ca nrDoc sa incapa pe 8 cifre cu simbolul magazinului
+SCRAP_NRDOC_OFFSET = 5000000
+
+
 class WinMentor(object):
     ''' classdocs
     '''
@@ -3203,6 +3207,9 @@ class WinMentor(object):
     def addNotaDiminuareStoc(self, gestoData):
         # gestoData["items"][0]["winMentorCode"] = "G_1005"
 
+        if self.companyName == "Andalusia":
+            return self.addWorkOrderFromOperation(gestoData)
+
         if len(gestoData["items"]) == 0:
             self.logger.info("Nu am nici un produs pe rebut")
             return True
@@ -3420,6 +3427,11 @@ class WinMentor(object):
         else:
             nrDoc = int(gestoData["simbolWinMentorReception"]) * 10000000 + gestoData["documentNo"]
 
+            # rebuturile si retururile unui magazin au numerotari care se suprapun, iar
+            # transferExists compara doar numarul
+            if gestoData["type"] == "scrap":
+                nrDoc += SCRAP_NRDOC_OFFSET
+
         self.logger.info("nrDoc: {}".format(nrDoc))
 
         if self.transferExists(nrDoc, opDate):
@@ -3468,7 +3480,7 @@ class WinMentor(object):
             self.logger.info("Nu am gasit gestiunea")
             return False
 
-        if gestoData["type"] == "return":
+        if gestoData["type"] in ["return", "scrap"]:
             # wmGestiune = "DMR"
             if self.companyName == "Panemar morarit si panificatie SRL":
                 wmGestiune = "DMP"
@@ -3508,7 +3520,7 @@ class WinMentor(object):
             else:
                 codExternArticol = wmArticol["CodExternIntern"]
                 um = wmArticol["DenUM"]
-                if gestoData["type"] == "return":
+                if gestoData["type"] in ["return", "scrap"]:
                     cheie_pret = "PretReferinta"
                 else:
                     cheie_pret = "PretVanzareFaraTVA"
@@ -3535,7 +3547,7 @@ class WinMentor(object):
             articoleWMDoc.append({
                         "codExternArticol": codExternArticol,
                         "um": um,
-                        "cant": item["qty"],
+                        "cant": abs(item["qty"]) if gestoData["type"] == "scrap" else item["qty"],
                         # "pret": item["listVal"]/item["qty"],
                         "pret": pret,
                         "simbGest": simbGest
@@ -3544,7 +3556,7 @@ class WinMentor(object):
         if product_problems:
             return False
 
-        if gestoData["type"] == "return":
+        if gestoData["type"] in ["return", "scrap"]:
             simbolCarnet = "NTR_G"
         elif gestoData["type"] == "reception":
             simbolCarnet = "NTA_G"
