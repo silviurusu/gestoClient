@@ -19,6 +19,7 @@ from urllib3.util import Retry
 import decorators
 from configparser import ConfigParser
 import os
+import subprocess
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +36,27 @@ APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONNECT_RETRIES = 3
 CONNECT_BACKOFF = 1.5
 
+# Varianta clientului: Enterprise e ramura master, BDE e WinMentorClassic
+CLIENT_VARIANT = "Enterprise"
+
+
+def client_version():
+    """Commitul din care ruleaza clientul (cu -dirty la modificari locale), ca sa-l vedem in nginx."""
+    try:
+        return subprocess.check_output(
+            ["git", "describe", "--always", "--dirty"],
+            cwd=APP_DIR,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+        ).decode().strip()
+    except (OSError, subprocess.SubprocessError):
+        return "necunoscuta"
+
+
+CLIENT_VERSION = client_version()
+
 SESSION = requests.Session()
+SESSION.headers["User-Agent"] = "gestoClient-{}/{}".format(CLIENT_VARIANT, CLIENT_VERSION)
 _retrying_adapter = HTTPAdapter(max_retries=Retry(
     total=None,
     connect=CONNECT_RETRIES,
