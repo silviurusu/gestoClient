@@ -73,6 +73,15 @@ zi, ca sa nu deschida tot folderul de fiecare data. Jobul zilnic `trace_files` (
 `--delete-empty-trace-files=1`, fara `--hours-back`, dupa curatarea pe vechime: trece prin tot folderul,
 ca plasa pentru ce a scapat jobului orar.
 
+Fiecare rulare `main.py` care exporta din Gesto (`--markedForWinMentorExport`, `--exportWinMentorData`)
+si se incheie fara eroare isi scrie, inainte de inchidere, o singura linie de rezultat:
+`Rezultat rulare: GOL - nicio operatie si niciun raport de exportat` sau
+`Rezultat rulare: NU E GOL - au fost operatii sau rapoarte de exportat`. Linia vorbeste doar despre
+operatiile si rapoartele din Gesto: o rulare ca `export_avize` poate face importuri chiar daca scrie GOL.
+O rulare retrasa fiindca DocImpServer era ocupat scrie GOL, iar una la care cererea spre Gesto a esuat tot
+GOL, fiindca n-a preluat nimic; esecul se vede in jurnal ca eroare. Rularile terminate cu eroare nu scriu
+linia. Ea e doar pentru citit; curatarea foloseste in continuare marcajele de mai sus.
+
 Dupa o schimbare de orar: `git pull` pe server si `nssm restart GestoScheduler` - `scheduler.py`
 citeste orarul doar la pornire.
 

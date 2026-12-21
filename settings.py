@@ -20,6 +20,10 @@ NOTHING_TO_EXPORT="Nu sunt operatii marcate pentru export in WinMentor"
 # inceputul randului cu care o rulare se retrage fiindca DocImpServer face un import in curs, sub
 # pragul rularii; nu contine DOC_IMP_SERVER_RUNNING, marcajul alarmei pe care watchdog-ul o ocoleste
 DOC_IMP_SERVER_BUSY="DocImpServer ruleaza de "
+# ultima linie de substanta a unei rulari main.py care exporta din Gesto, inainte de inchidere:
+# GOL cand nu a preluat nicio operatie si niciun raport, NU E GOL cand a preluat cel putin unul
+RUN_RESULT_EMPTY="Rezultat rulare: GOL - nicio operatie si niciun raport de exportat"
+RUN_RESULT_NOT_EMPTY="Rezultat rulare: NU E GOL - au fost operatii sau rapoarte de exportat"
 MAINTENANCE_LOG_DETAILS="maintenance"
 
 # codurile cu care iese main.py; scheduler.log le noteaza ca "cod N", ca o rulare
