@@ -148,3 +148,38 @@ def test_curatarea_fara_fereastra_trece_prin_tot_folderul(tmp_path, monkeypatch)
     maintenance.delete_empty_trace_files(minutes_ago=60)
 
     assert not veche.exists()
+
+
+def test_un_subfolder_in_folderul_de_jurnale_nu_opreste_curatarea(tmp_path, monkeypatch):
+    cu_folderul_de_jurnale(monkeypatch, tmp_path)
+    arhiva = tmp_path / "arhiva"
+    arhiva.mkdir()
+    acum_o_luna = (datetime.datetime.now() - datetime.timedelta(days=30)).timestamp()
+    os.utime(arhiva, (acum_o_luna, acum_o_luna))
+    veche = jurnal(tmp_path, "2026_12_21__10_02.log", RULARE_GOALA, de_cate_minute=90)
+
+    maintenance.delete_empty_trace_files(minutes_ago=60)
+
+    assert not veche.exists()
+    assert (tmp_path / "arhiva").is_dir()
+
+
+def test_un_fisier_care_nu_se_poate_sterge_nu_opreste_curatarea_celorlalte(tmp_path, monkeypatch, caplog):
+    cu_folderul_de_jurnale(monkeypatch, tmp_path)
+    blocat = jurnal(tmp_path, "2026_12_21__10_02.log", RULARE_GOALA, de_cate_minute=90)
+    altul = jurnal(tmp_path, "2026_12_21__10_04.log", RULARE_GOALA, de_cate_minute=88)
+    sterge = os.remove
+
+    def sterge_fara_cel_blocat(cale):
+        if os.path.basename(cale) == blocat.name:
+            raise PermissionError(13, "folosit de alt proces", cale)
+
+        sterge(cale)
+
+    monkeypatch.setattr(maintenance.os, "remove", sterge_fara_cel_blocat)
+
+    maintenance.delete_empty_trace_files(minutes_ago=60)
+
+    assert blocat.exists()
+    assert not altul.exists()
+    assert "nu pot sterge {}".format(blocat.name) in caplog.text
