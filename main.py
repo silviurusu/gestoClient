@@ -1243,7 +1243,7 @@ def operationsMarkedForWinMentorExportURL(baseURL):
 
 
 # optiunile care doar restrang sau parametrizeaza o rulare, fara sa-i adauge o actiune
-NON_ACTION_OPTIONS = ("--branches", "--verify", "--workDate", "--days-ago", "--minutes-ago")
+NON_ACTION_OPTIONS = ("--branches", "--verify", "--workDate", "--days-ago", "--minutes-ago", "--hours-back")
 
 
 def only_marked_operations_requested(opts):
@@ -1444,11 +1444,12 @@ def main():
 
         days_ago = 100
         minutes_ago = 60
+        hours_back = None
         do_verify_last_run_finished = False
         do_delete_old_trace_files = False
         do_delete_empty_trace_files = False
 
-        usage = '{} --exportReceptions=<> --generateWorkOrders=<> --generateIntrariDinProductie=<> --generateMonetare=<> --importAvize=<> --importFacturiIntrare=<> --exportComenziGest=<> --exportSummaryTransfers=<> --exportSummaryBonDeConsum=<> --exportSales=<> --exportReturns=<> --exportNotaConstatareDiferente=<> --exportSupplyOrders=<> --branches=<> --verify=<> --markedForWinMentorExport=<> --exportWinMentorData=<> --workDate=<YYYY-MM-DD> --verify-last-run-finished=<> --delete-old-trace-files=<> --days-ago=<> --delete-empty-trace-files=<> --minutes-ago=<>'.format(sys.argv[0])
+        usage = '{} --exportReceptions=<> --generateWorkOrders=<> --generateIntrariDinProductie=<> --generateMonetare=<> --importAvize=<> --importFacturiIntrare=<> --exportComenziGest=<> --exportSummaryTransfers=<> --exportSummaryBonDeConsum=<> --exportSales=<> --exportReturns=<> --exportNotaConstatareDiferente=<> --exportSupplyOrders=<> --branches=<> --verify=<> --markedForWinMentorExport=<> --exportWinMentorData=<> --workDate=<YYYY-MM-DD> --verify-last-run-finished=<> --delete-old-trace-files=<> --days-ago=<> --delete-empty-trace-files=<> --minutes-ago=<> --hours-back=<>'.format(sys.argv[0])
 
         try:
             # logger.info(sys.argv)
@@ -1475,6 +1476,7 @@ def main():
                                      "days-ago=",
                                      "delete-empty-trace-files=",
                                      "minutes-ago=",
+                                     "hours-back=",
                                     ])
 
         except getopt.GetoptError:
@@ -1531,6 +1533,8 @@ def main():
                 do_delete_empty_trace_files = bool(int(arg))
             elif opt in ("--minutes-ago"):
                 minutes_ago = int(arg)
+            elif opt in ("--hours-back"):
+                hours_back = int(arg)
 
         # Maintenance runs get their own log name so verify_last_run_finished skips them
         is_maintenance = do_verify_last_run_finished or do_delete_old_trace_files or do_delete_empty_trace_files
@@ -1553,7 +1557,7 @@ def main():
                 maintenance.delete_old_trace_files(days_ago)
 
             if do_delete_empty_trace_files:
-                maintenance.delete_empty_trace_files(minutes_ago)
+                maintenance.delete_empty_trace_files(minutes_ago, hours_back)
 
             return settings.EXIT_OK
 

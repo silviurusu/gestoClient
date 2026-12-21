@@ -345,3 +345,15 @@ def test_jobul_zilnic_de_intretinere_sterge_si_jurnalele_vechi_si_rularile_goale
     assert not goala_ramasa.exists()
     assert goala_recenta.exists()
     assert cu_export_recenta.exists()
+
+
+def test_intretinerea_cu_fereastra_de_ore_ramane_la_ultima_zi(tmp_path, monkeypatch):
+    din_ultima_zi = jurnal_de_rulare_goala(tmp_path, "2026_12_21__08_02.log", de_cate_minute=60 * 5)
+    mai_veche = jurnal_de_rulare_goala(tmp_path, "2026_12_18__08_02.log", de_cate_minute=60 * 24 * 3)
+
+    exit_code = ruleaza_main_de_intretinere(monkeypatch, tmp_path,
+                                            ["--delete-empty-trace-files=1", "--hours-back=24"])
+
+    assert exit_code == settings.EXIT_OK
+    assert not din_ultima_zi.exists()
+    assert mai_veche.exists()

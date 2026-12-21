@@ -128,3 +128,23 @@ def test_alarma_de_DocImpServer_blocat_nu_se_confunde_cu_retragerea(tmp_path, mo
     assert alarma.exists()
     assert settings.DOC_IMP_SERVER_BUSY not in settings.DOC_IMP_SERVER_RUNNING
     assert settings.DOC_IMP_SERVER_RUNNING not in settings.DOC_IMP_SERVER_BUSY
+
+
+def test_curatarea_cu_fereastra_nu_atinge_rularile_goale_mai_vechi_de_fereastra(tmp_path, monkeypatch):
+    cu_folderul_de_jurnale(monkeypatch, tmp_path)
+    ieri = jurnal(tmp_path, "2026_12_20__10_02.log", RULARE_GOALA, de_cate_minute=60 * 20)
+    alaltaieri = jurnal(tmp_path, "2026_12_19__10_02.log", RULARE_GOALA, de_cate_minute=60 * 30)
+
+    maintenance.delete_empty_trace_files(minutes_ago=60, hours_back=24)
+
+    assert not ieri.exists()
+    assert alaltaieri.exists()
+
+
+def test_curatarea_fara_fereastra_trece_prin_tot_folderul(tmp_path, monkeypatch):
+    cu_folderul_de_jurnale(monkeypatch, tmp_path)
+    veche = jurnal(tmp_path, "2026_10_01__10_02.log", RULARE_GOALA, de_cate_minute=60 * 24 * 60)
+
+    maintenance.delete_empty_trace_files(minutes_ago=60)
+
+    assert not veche.exists()
