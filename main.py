@@ -1257,16 +1257,6 @@ def operationsMarkedForWinMentorExportURL(baseURL):
 NON_ACTION_OPTIONS = ("--branches", "--verify", "--workDate", "--days-ago", "--minutes-ago", "--hours-back")
 
 
-def only_marked_operations_requested(opts):
-    """True cand rularea nu face decat sa exporte operatiile marcate in Gesto.
-
-    O optiune noua e socotita actiune pana o trecem in NON_ACTION_OPTIONS, deci o actiune uitata
-    aici scoate rularea din pre-verificare, nu o lasa sa sara peste ce are de facut."""
-    actions = {opt for opt, arg in opts if opt not in NON_ACTION_OPTIONS and bool(int(arg))}
-
-    return actions == {"--markedForWinMentorExport"}
-
-
 # o pre-verificare agatata ar tine rularea pana la pragul din orar; peste cateva secunde
 # renuntam la ea si rulam complet
 PRECHECK_TIMEOUT = 30
@@ -1298,25 +1288,56 @@ def run_result(gesto_results):
     return settings.RUN_RESULT_EMPTY
 
 
-def has_operations_marked_for_export(baseURL, token):
-    """False doar cand Gesto raspunde sigur ca nu e nicio operatie marcata pentru export.
+def gesto_has_work(url, token, what, count_of):
+    """False doar cand Gesto raspunde sigur ca nu are nimic de exportat.
 
-    La orice indoiala (cerere esuata, raspuns neasteptat) intoarce True: o pre-verificare
-    care nu s-a putut face nu are voie sa opreasca exportul."""
+    La orice indoiala (cerere esuata, raspuns neasteptat, Gesto fara raspunsul cerut) intoarce
+    True: o pre-verificare care nu s-a putut face nu are voie sa opreasca exportul.
+
+    @param what: ce se pre-verifica, pentru jurnal
+    @param count_of: scoate numarul de elemente de exportat din raspunsul JSON"""
     log = logging.getLogger(__name__)
 
     try:
-        r = util.SESSION.get(operationsMarkedForWinMentorExportURL(baseURL), headers={'GESTOTOKEN': token},
-                             timeout=PRECHECK_TIMEOUT)
+        r = util.SESSION.get(url, headers={'GESTOTOKEN': token}, timeout=PRECHECK_TIMEOUT)
 
         if r.status_code != 200:
-            log.warning("Pre-verificarea operatiilor marcate: Gesto a raspuns %d, rulez complet", r.status_code)
+            log.warning("Pre-verificarea %s: Gesto a raspuns %d, rulez complet", what, r.status_code)
             return True
 
-        return r.json()["range"]["totalRecords"] != 0
+        return count_of(r.json()) != 0
     except Exception:
-        log.exception("Pre-verificarea operatiilor marcate a esuat, rulez complet")
+        log.exception("Pre-verificarea %s a esuat, rulez complet", what)
         return True
+
+
+def has_operations_marked_for_export(baseURL, token):
+    return gesto_has_work(operationsMarkedForWinMentorExportURL(baseURL), token, "operatiilor marcate",
+                          lambda response: response["range"]["totalRecords"])
+
+
+def has_reports_to_export(baseURL, token):
+    """Numara rapoartele de exportat dupa tabela de export din Gesto, fara sa le construiasca;
+    un Gesto care nu are inca adresa de numarare raspunde 404 si rularea ramane completa."""
+    return gesto_has_work(baseURL + "/report/exportWinMentorData/count/", token, "rapoartelor de exportat",
+                          lambda response: response["count"])
+
+
+def nothing_to_export_in_gesto(opts, baseURL, branch_token, company_token):
+    """True cand rularea nu face decat exportul din Gesto si Gesto a raspuns sigur ca nu are nimic
+    de exportat la niciuna dintre cererile ei; se intreaba doar ce rularea chiar ar cere."""
+    if not only_gesto_export_requested(opts):
+        return False
+
+    requested = {opt for opt, arg in opts if bool(int(arg))}
+
+    if "--markedForWinMentorExport" in requested and has_operations_marked_for_export(baseURL, branch_token):
+        return False
+
+    if "--exportWinMentorData" in requested and has_reports_to_export(baseURL, company_token):
+        return False
+
+    return True
 
 
 @decorators.time_log
@@ -1649,10 +1670,10 @@ def main():
 
         baseURL = util.getCfgVal("gesto", "url")
 
-        # pornirea DocImpServer e partea scumpa a unei rulari; fara nimic marcat in Gesto n-are
+        # pornirea DocImpServer e partea scumpa a unei rulari; fara nimic de exportat in Gesto n-are
         # ce exporta, deci nu o mai pornim. Doar pentru rularile care nu fac altceva.
-        if only_marked_operations_requested(opts) \
-        and not has_operations_marked_for_export(baseURL, tokens[branches[0]]):
+        if nothing_to_export_in_gesto(opts, baseURL, tokens[branches[0]],
+                                      util.getCfgVal("winmentor", "companyToken")):
             logger.info(settings.NOTHING_TO_EXPORT)
             logger.info(settings.RUN_RESULT_EMPTY)
 
