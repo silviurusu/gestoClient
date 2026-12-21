@@ -1546,12 +1546,15 @@ def main():
 
         # maintenance nu are nevoie de WinMentor; verify_last_run_finished trebuie sa poata
         # raporta tocmai cazul in care conexiunea COM e blocata
-        if do_delete_old_trace_files:
-            maintenance.delete_old_trace_files(days_ago)
-            return settings.EXIT_OK
+        # un job zilnic poate cere ambele: dupa cea pe vechime trece si curatarea rularilor goale,
+        # ca plasa pentru ce a scapat jobului orar
+        if do_delete_old_trace_files or do_delete_empty_trace_files:
+            if do_delete_old_trace_files:
+                maintenance.delete_old_trace_files(days_ago)
 
-        if do_delete_empty_trace_files:
-            maintenance.delete_empty_trace_files(minutes_ago)
+            if do_delete_empty_trace_files:
+                maintenance.delete_empty_trace_files(minutes_ago)
+
             return settings.EXIT_OK
 
         if do_verify_last_run_finished:

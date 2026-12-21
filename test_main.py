@@ -323,3 +323,25 @@ def test_rularea_care_se_retrage_pentru_ca_DocImpServer_e_ocupat_isi_noteaza_mar
     assert porniri == []
     assert settings.DOC_IMP_SERVER_BUSY in caplog.text
     assert settings.DOC_IMP_SERVER_RUNNING not in caplog.text
+
+
+def test_jobul_zilnic_de_intretinere_sterge_si_jurnalele_vechi_si_rularile_goale_ramase(tmp_path, monkeypatch):
+    # un jurnal cu export, vechi de peste cele 100 de zile ale curatarii pe vechime
+    veche_cu_export = tmp_path / "2026_08_01__10_00.log"
+    veche_cu_export.write_text("START\nEND\n{}\n".format(settings.TASK_FINISHED), encoding="utf-8")
+    acum_200_de_zile = (datetime.datetime.now() - datetime.timedelta(days=200)).timestamp()
+    os.utime(veche_cu_export, (acum_200_de_zile, acum_200_de_zile))
+
+    goala_ramasa = jurnal_de_rulare_goala(tmp_path, "2026_12_20__08_02.log", de_cate_minute=60 * 24)
+    goala_recenta = jurnal_de_rulare_goala(tmp_path, "2026_12_21__17_50.log", de_cate_minute=10)
+    cu_export_recenta = tmp_path / "2026_12_20__09_00.log"
+    cu_export_recenta.write_text("START\n3 operations\nEND\n{}\n".format(settings.TASK_FINISHED), encoding="utf-8")
+
+    exit_code = ruleaza_main_de_intretinere(monkeypatch, tmp_path,
+                                            ["--delete-old-trace-files=1", "--delete-empty-trace-files=1"])
+
+    assert exit_code == settings.EXIT_OK
+    assert not veche_cu_export.exists()
+    assert not goala_ramasa.exists()
+    assert goala_recenta.exists()
+    assert cu_export_recenta.exists()

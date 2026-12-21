@@ -68,7 +68,9 @@ Gesto si cea retrasa fiindca DocImpServer face un import in curs. `main.py --del
 [--minutes-ago=60]` sterge jurnalele lor mai vechi de prag; le recunoaste dupa
 `settings.NOTHING_TO_EXPORT`, respectiv `settings.DOC_IMP_SERVER_BUSY`, in ultimii 4 KB. Cele recente
 raman, ca watchdog-ul de mai jos sa gaseasca o rulare incheiata proaspata. Jobul `empty_trace_files`
-il ruleaza din ora in ora, la minutul 58.
+il ruleaza din ora in ora, la minutul 58. Jobul zilnic `trace_files` (20:43) cere si el
+`--delete-empty-trace-files=1`, dupa curatarea pe vechime, ca plasa pentru ce a scapat jobului orar:
+cleanup-ul scaneaza mereu tot folderul, nu o fereastra, deci un jurnal ratat e prins la urmatoarea rulare.
 
 Dupa o schimbare de orar: `git pull` pe server si `nssm restart GestoScheduler` - `scheduler.py`
 citeste orarul doar la pornire.
