@@ -1230,11 +1230,14 @@ class WinMentor(object):
         or len(self.missingWMPrice) \
         or len(self.productsMissingWMCodes):
             template = loader.get_template("mail/admin/incorrectWinMentorProducts.html")
-            subject = "{} produse cu probleme in WinMentor".format(len(self.missingCodes)
-                                                                     + len(self.missingDefaultGest)
-                                                                     + len(self.missingTipContabil)
+            # un produs poate aparea in mai multe liste (ex. fara gestiune si fara tip contabil), deci
+            # se numara o data dupa codul Gesto
+            gestoCodes = {p["item"]["code"]
+                          for problems in [self.missingCodes, self.missingDefaultGest,
+                                           self.missingTipContabil, self.missingWMCodes]
+                          for p in problems.values()}
+            subject = "{} produse cu probleme in WinMentor".format(len(gestoCodes)
                                                                      + len(self.productsMissingWMCodes)
-                                                                     + len(self.missingWMCodes)
                                                                      + len(self.missingWMPrice)
                                                                      )
             html_part = template.render({
