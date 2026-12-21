@@ -1234,6 +1234,54 @@ def getExportWinMentorData():
                 break
 
 
+def operationsMarkedForWinMentorExportURL(baseURL):
+    url = baseURL + "/operations/?"
+    url += "&markedForWinMentorExport=1"
+    url += "&onlyKeepStockProducts=1"
+
+    return url
+
+
+# optiunile care doar restrang sau parametrizeaza o rulare, fara sa-i adauge o actiune
+NON_ACTION_OPTIONS = ("--branches", "--verify", "--workDate", "--days-ago", "--minutes-ago")
+
+
+def only_marked_operations_requested(opts):
+    """True cand rularea nu face decat sa exporte operatiile marcate in Gesto.
+
+    O optiune noua e socotita actiune pana o trecem in NON_ACTION_OPTIONS, deci o actiune uitata
+    aici scoate rularea din pre-verificare, nu o lasa sa sara peste ce are de facut."""
+    actions = {opt for opt, arg in opts if opt not in NON_ACTION_OPTIONS and bool(int(arg))}
+
+    return actions == {"--markedForWinMentorExport"}
+
+
+# o pre-verificare agatata ar tine rularea pana la pragul din orar; peste cateva secunde
+# renuntam la ea si rulam complet
+PRECHECK_TIMEOUT = 30
+
+
+def has_operations_marked_for_export(baseURL, token):
+    """False doar cand Gesto raspunde sigur ca nu e nicio operatie marcata pentru export.
+
+    La orice indoiala (cerere esuata, raspuns neasteptat) intoarce True: o pre-verificare
+    care nu s-a putut face nu are voie sa opreasca exportul."""
+    log = logging.getLogger(__name__)
+
+    try:
+        r = util.SESSION.get(operationsMarkedForWinMentorExportURL(baseURL), headers={'GESTOTOKEN': token},
+                             timeout=PRECHECK_TIMEOUT)
+
+        if r.status_code != 200:
+            log.warning("Pre-verificarea operatiilor marcate: Gesto a raspuns %d, rulez complet", r.status_code)
+            return True
+
+        return r.json()["range"]["totalRecords"] != 0
+    except Exception:
+        log.exception("Pre-verificarea operatiilor marcate a esuat, rulez complet")
+        return True
+
+
 @decorators.time_log
 def getGestoDocumentsMarkedForWinMentorExport(baseURL, branch):
     """
@@ -1241,9 +1289,7 @@ def getGestoDocumentsMarkedForWinMentorExport(baseURL, branch):
     """
 
     logger.info("Getting all operations marked for WinMentorExport")
-    url = baseURL + "/operations/?"
-    url += "&markedForWinMentorExport=1"
-    url += "&onlyKeepStockProducts=1"
+    url = operationsMarkedForWinMentorExportURL(baseURL)
     logger.debug(url)
 
     token = tokens[branch]
@@ -1397,10 +1443,12 @@ def main():
         exportWinMentorData = False
 
         days_ago = 100
+        minutes_ago = 60
         do_verify_last_run_finished = False
         do_delete_old_trace_files = False
+        do_delete_empty_trace_files = False
 
-        usage = '{} --exportReceptions=<> --generateWorkOrders=<> --generateIntrariDinProductie=<> --generateMonetare=<> --importAvize=<> --importFacturiIntrare=<> --exportComenziGest=<> --exportSummaryTransfers=<> --exportSummaryBonDeConsum=<> --exportSales=<> --exportReturns=<> --exportNotaConstatareDiferente=<> --exportSupplyOrders=<> --branches=<> --verify=<> --markedForWinMentorExport=<> --exportWinMentorData=<> --workDate=<YYYY-MM-DD> --verify-last-run-finished=<> --delete-old-trace-files=<> --days-ago=<>'.format(sys.argv[0])
+        usage = '{} --exportReceptions=<> --generateWorkOrders=<> --generateIntrariDinProductie=<> --generateMonetare=<> --importAvize=<> --importFacturiIntrare=<> --exportComenziGest=<> --exportSummaryTransfers=<> --exportSummaryBonDeConsum=<> --exportSales=<> --exportReturns=<> --exportNotaConstatareDiferente=<> --exportSupplyOrders=<> --branches=<> --verify=<> --markedForWinMentorExport=<> --exportWinMentorData=<> --workDate=<YYYY-MM-DD> --verify-last-run-finished=<> --delete-old-trace-files=<> --days-ago=<> --delete-empty-trace-files=<> --minutes-ago=<>'.format(sys.argv[0])
 
         try:
             # logger.info(sys.argv)
@@ -1425,6 +1473,8 @@ def main():
                                      "verify-last-run-finished=",
                                      "delete-old-trace-files=",
                                      "days-ago=",
+                                     "delete-empty-trace-files=",
+                                     "minutes-ago=",
                                     ])
 
         except getopt.GetoptError:
@@ -1477,9 +1527,13 @@ def main():
                 do_delete_old_trace_files = bool(int(arg))
             elif opt in ("--days-ago"):
                 days_ago = int(arg)
+            elif opt in ("--delete-empty-trace-files"):
+                do_delete_empty_trace_files = bool(int(arg))
+            elif opt in ("--minutes-ago"):
+                minutes_ago = int(arg)
 
         # Maintenance runs get their own log name so verify_last_run_finished skips them
-        is_maintenance = do_verify_last_run_finished or do_delete_old_trace_files
+        is_maintenance = do_verify_last_run_finished or do_delete_old_trace_files or do_delete_empty_trace_files
 
         # Get logger
         util.setup_logging(log_details = settings.MAINTENANCE_LOG_DETAILS if is_maintenance else None)
@@ -1494,6 +1548,10 @@ def main():
         # raporta tocmai cazul in care conexiunea COM e blocata
         if do_delete_old_trace_files:
             maintenance.delete_old_trace_files(days_ago)
+            return settings.EXIT_OK
+
+        if do_delete_empty_trace_files:
+            maintenance.delete_empty_trace_files(minutes_ago)
             return settings.EXIT_OK
 
         if do_verify_last_run_finished:
@@ -1519,7 +1577,7 @@ def main():
             running_for = (now - started_at).total_seconds()
 
             if running_for <= timeout:
-                logger.info("DocImpServer ruleaza de {:.0f} s, sub pragul de {} s".format(running_for, timeout))
+                logger.info(settings.DOC_IMP_SERVER_BUSY + "{:.0f} s, sub pragul de {} s".format(running_for, timeout))
 
                 return settings.EXIT_OK
 
@@ -1538,6 +1596,16 @@ def main():
 
             return settings.EXIT_DOC_IMP_SERVER_RUNNING
 
+        baseURL = util.getCfgVal("gesto", "url")
+
+        # pornirea DocImpServer e partea scumpa a unei rulari; fara nimic marcat in Gesto n-are
+        # ce exporta, deci nu o mai pornim. Doar pentru rularile care nu fac altceva.
+        if only_marked_operations_requested(opts) \
+        and not has_operations_marked_for_export(baseURL, tokens[branches[0]]):
+            logger.info(settings.NOTHING_TO_EXPORT)
+
+            return settings.EXIT_OK
+
         # Connect to winmentor
         winmentor = WinMentor(firma = util.getCfgVal("winmentor", "firma"),
                               companyName = util.getCfgVal("winmentor", "companyName"),
@@ -1551,8 +1619,6 @@ def main():
         # winmentor.importaPlataTest()
 
         # 1/0
-
-        baseURL = util.getCfgVal("gesto", "url")
 
         logger.info( 'markedForWinMentorExport {}'.format(markedForWinMentorExport))
         logger.info( 'exportWinMentorData {}'.format(exportWinMentorData))

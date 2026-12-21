@@ -35,6 +35,44 @@ def delete_old_trace_files(days_ago):
     logging.info(f"Duration: {end_time-start_time}")
 
 
+# marcajul unei rulari goale sta in ultimele randuri ale jurnalului; citim doar coada, ca
+# sa nu deschidem integral jurnalele mari ale rularilor care chiar au exportat ceva
+TRACE_TAIL_BYTES = 4096
+
+
+def is_empty_run_log(file_path):
+    with open(file_path, 'rb') as file:
+        file.seek(0, 2)
+        file.seek(max(0, file.tell() - TRACE_TAIL_BYTES))
+
+        tail = file.read().decode('utf-8', errors='replace')
+
+        return settings.NOTHING_TO_EXPORT in tail or settings.DOC_IMP_SERVER_BUSY in tail
+
+
+@decorators.time_log
+def delete_empty_trace_files(minutes_ago):
+    """Sterge jurnalele rularilor care n-au gasit nimic de exportat si sunt mai vechi de `minutes_ago`.
+
+    Cele recente raman: watchdog-ul cauta un jurnal incheiat cu succes mai nou de fereastra lui."""
+    start_time = datetime.datetime.now()
+    cutoff_date = start_time - datetime.timedelta(minutes=minutes_ago)
+    logging.info(f"Cutoff date: {cutoff_date}.")
+
+    folder_path = util.getCfgVal("gesto", "trace_folder")
+    deleted = 0
+
+    for file_name in os.listdir(folder_path):
+        file_path = os.path.join(folder_path, file_name)
+        modified = datetime.datetime.fromtimestamp(os.path.getmtime(file_path))
+
+        if modified < cutoff_date and is_empty_run_log(file_path):
+            os.remove(file_path)
+            deleted += 1
+
+    logging.info(f"{deleted} jurnale de rulari goale sterse")
+
+
 def read_last_line(filepath, block_size=1024):
     logging.info(f"{filepath=}")
 

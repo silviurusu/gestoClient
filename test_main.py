@@ -1,0 +1,325 @@
+import datetime
+import json
+import logging
+import os
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import django
+import pytest
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "settings")
+django.setup()
+
+import main
+import settings
+import util
+
+OPERATII_MARCATE = "/operations/?&markedForWinMentorExport=1&onlyKeepStockProducts=1"
+
+
+class Gesto:
+    """Gesto real pe localhost: raspunde cu ce i s-a cerut si tine minte cererile primite."""
+
+    def __init__(self):
+        self.status = 200
+        self.body = json.dumps({"range": {"totalRecords": 0}, "data": []}).encode()
+        self.inchide_conexiunea = False
+        self.intarziere = 0
+        self.cereri = []
+
+
+@pytest.fixture
+def gesto():
+    comportament = Gesto()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            comportament.cereri.append((self.path, self.headers.get("GESTOTOKEN")))
+            time.sleep(comportament.intarziere)
+
+            if comportament.inchide_conexiunea:
+                self.close_connection = True
+                return
+
+            self.send_response(comportament.status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(comportament.body)))
+            self.end_headers()
+            self.wfile.write(comportament.body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    comportament.url = "http://127.0.0.1:{}".format(server.server_port)
+
+    yield comportament
+
+    server.shutdown()
+    server.server_close()
+
+
+def raspunde_cu(gesto, total_records):
+    gesto.body = json.dumps({"range": {"totalRecords": total_records}, "data": []}).encode()
+
+
+def test_nicio_operatie_marcata_pentru_export_nu_cere_rulare(gesto):
+    raspunde_cu(gesto, 0)
+
+    assert main.has_operations_marked_for_export(gesto.url, "tokenFirma") is False
+
+
+def test_operatii_marcate_pentru_export_cer_rulare(gesto):
+    raspunde_cu(gesto, 3)
+
+    assert main.has_operations_marked_for_export(gesto.url, "tokenFirma") is True
+
+
+def test_raspuns_respins_de_gesto_cere_rulare(gesto, caplog):
+    gesto.status = 500
+
+    assert main.has_operations_marked_for_export(gesto.url, "tokenFirma") is True
+    assert "Gesto a raspuns 500, rulez complet" in caplog.text
+
+
+def test_raspuns_fara_numar_de_inregistrari_cere_rulare(gesto, caplog):
+    gesto.body = json.dumps({"data": []}).encode()
+
+    assert main.has_operations_marked_for_export(gesto.url, "tokenFirma") is True
+    assert "Pre-verificarea operatiilor marcate a esuat, rulez complet" in caplog.text
+
+
+def test_raspuns_care_nu_e_json_cere_rulare(gesto, caplog):
+    gesto.body = b"<html>Bad gateway</html>"
+
+    assert main.has_operations_marked_for_export(gesto.url, "tokenFirma") is True
+    assert "Pre-verificarea operatiilor marcate a esuat, rulez complet" in caplog.text
+
+
+def test_conexiune_inchisa_de_gesto_cere_rulare(gesto, caplog):
+    gesto.inchide_conexiunea = True
+
+    assert main.has_operations_marked_for_export(gesto.url, "tokenFirma") is True
+    assert "Pre-verificarea operatiilor marcate a esuat, rulez complet" in caplog.text
+
+
+def test_gesto_care_nu_raspunde_la_timp_cere_rulare(gesto, monkeypatch, caplog):
+    monkeypatch.setattr(main, "PRECHECK_TIMEOUT", 0.2)
+    gesto.intarziere = 1
+
+    assert main.has_operations_marked_for_export(gesto.url, "tokenFirma") is True
+    assert "Pre-verificarea operatiilor marcate a esuat, rulez complet" in caplog.text
+
+
+def test_pre_verificarea_trimite_tokenul_dat(gesto):
+    main.has_operations_marked_for_export(gesto.url, "tokenFirma")
+
+    assert [token for _, token in gesto.cereri] == ["tokenFirma"]
+
+
+def test_pre_verificarea_intreaba_Gesto_exact_ca_preluarea_operatiilor(gesto, monkeypatch):
+    monkeypatch.setattr(main, "tokens", {"Andalusia": "tokenFirma"}, raising=False)
+    monkeypatch.setattr(main, "logger", logging.getLogger("test_main"), raising=False)
+
+    main.has_operations_marked_for_export(gesto.url, "tokenFirma")
+    main.getGestoDocumentsMarkedForWinMentorExport(gesto.url, "Andalusia")
+
+    pre_verificare, preluare = gesto.cereri
+
+    assert pre_verificare == preluare
+
+
+def test_doar_operatiile_marcate_cer_pre_verificare():
+    opts = [("--markedForWinMentorExport", "1")]
+
+    assert main.only_marked_operations_requested(opts) is True
+
+
+def test_optiunile_care_nu_sunt_actiuni_nu_scot_rularea_din_pre_verificare():
+    opts = [
+        ("--markedForWinMentorExport", "1"),
+        ("--branches", "Andalusia"),
+        ("--verify", "0"),
+        ("--workDate", "2026-12-21"),
+        ("--days-ago", "100"),
+    ]
+
+    assert main.only_marked_operations_requested(opts) is True
+
+
+@pytest.mark.parametrize("alta_actiune", [
+    "--exportWinMentorData",
+    "--importAvize",
+    "--importFacturiIntrare",
+    "--exportReceptions",
+    "--exportComenziGest",
+])
+def test_rularea_cu_alta_actiune_nu_se_pre_verifica(alta_actiune):
+    opts = [("--markedForWinMentorExport", "1"), (alta_actiune, "1")]
+
+    assert main.only_marked_operations_requested(opts) is False
+
+
+def test_alta_actiune_oprita_cu_0_nu_scoate_rularea_din_pre_verificare():
+    opts = [("--markedForWinMentorExport", "1"), ("--exportWinMentorData", "0")]
+
+    assert main.only_marked_operations_requested(opts) is True
+
+
+def test_rularea_fara_operatiile_marcate_nu_se_pre_verifica():
+    opts = [("--exportWinMentorData", "1")]
+
+    assert main.only_marked_operations_requested(opts) is False
+
+
+def test_operatiile_marcate_oprite_cu_0_nu_se_pre_verifica():
+    opts = [("--markedForWinMentorExport", "0")]
+
+    assert main.only_marked_operations_requested(opts) is False
+
+
+class WinMentorPornit(Exception):
+    pass
+
+
+def ruleaza_main(monkeypatch, gesto, argv, docimpserver_pornit_la=None):
+    """Ruleaza main() pe Gesto-ul local, cu tot ce atinge masina (COM, procese, config) inlocuit.
+
+    Intoarce codul de iesire si cate WinMentor a incercat main() sa porneasca; un WinMentor
+    nu se construieste de-adevarat, ci ridica WinMentorPornit, pe care main() il inghite."""
+    config = {("gesto", "branches"): ["Andalusia"],
+              ("gesto", "branches_monetare"): ["Andalusia"],
+              ("gesto", "url"): gesto.url,
+              ("winmentor", "companyName"): "Andalusia",
+              ("winmentor", "firma"): "Andalusia"}
+    porniri = []
+
+    class WinMentorFals:
+        def __init__(self, **kwargs):
+            porniri.append(kwargs)
+            raise WinMentorPornit()
+
+        @staticmethod
+        def killOrphanDocImpServers():
+            pass
+
+        @staticmethod
+        def docImpServerStartedAt():
+            return docimpserver_pornit_la
+
+    monkeypatch.setattr(sys, "argv", ["main.py"] + argv)
+    monkeypatch.setattr(util, "getCfgVal", lambda section, name, ret_type=None: config[(section, name)])
+    monkeypatch.setattr(util, "getTokens", lambda: {"Andalusia": "tokenFirma"})
+    monkeypatch.setattr(util, "setup_logging", lambda *args, **kwargs: None)
+    monkeypatch.setattr(util, "newException", lambda e: None)
+    monkeypatch.setattr(util, "run_timeout", lambda: 600)
+    monkeypatch.setattr(main, "WinMentor", WinMentorFals)
+
+    return main.main(), porniri
+
+
+def test_fara_operatii_marcate_rularea_se_incheie_fara_sa_porneasca_WinMentor(gesto, monkeypatch):
+    raspunde_cu(gesto, 0)
+
+    exit_code, porniri = ruleaza_main(monkeypatch, gesto, ["--markedForWinMentorExport=1"])
+
+    assert exit_code == settings.EXIT_OK
+    assert porniri == []
+    assert [path for path, _ in gesto.cereri] == [OPERATII_MARCATE]
+
+
+def test_cu_operatii_marcate_rularea_porneste_WinMentor(gesto, monkeypatch):
+    raspunde_cu(gesto, 2)
+
+    exit_code, porniri = ruleaza_main(monkeypatch, gesto, ["--markedForWinMentorExport=1"])
+
+    assert len(porniri) == 1
+
+
+def test_rularea_cu_si_alte_actiuni_porneste_WinMentor_fara_pre_verificare(gesto, monkeypatch):
+    raspunde_cu(gesto, 0)
+
+    exit_code, porniri = ruleaza_main(monkeypatch, gesto, ["--markedForWinMentorExport=1", "--exportWinMentorData=1"])
+
+    assert len(porniri) == 1
+    assert gesto.cereri == []
+
+
+def jurnal_de_rulare_goala(folder, nume, de_cate_minute):
+    cale = folder / nume
+    cale.write_text("START\n{}\nEND\n{}\n".format(settings.NOTHING_TO_EXPORT, settings.TASK_FINISHED), encoding="utf-8")
+
+    moment = (datetime.datetime.now() - datetime.timedelta(minutes=de_cate_minute)).timestamp()
+    os.utime(cale, (moment, moment))
+
+    return cale
+
+
+def ruleaza_main_de_intretinere(monkeypatch, tmp_path, argv):
+    config = {("gesto", "branches"): ["Andalusia"],
+              ("gesto", "branches_monetare"): ["Andalusia"],
+              ("gesto", "trace_folder"): str(tmp_path),
+              ("winmentor", "companyName"): "Andalusia"}
+
+    monkeypatch.setattr(sys, "argv", ["main.py"] + argv)
+    monkeypatch.setattr(util, "getCfgVal", lambda section, name, ret_type=None: config[(section, name)])
+    monkeypatch.setattr(util, "setup_logging", lambda *args, **kwargs: None)
+
+    return main.main()
+
+
+def test_intretinerea_sterge_rularile_goale_mai_vechi_de_pragul_dat(tmp_path, monkeypatch):
+    veche = jurnal_de_rulare_goala(tmp_path, "2026_12_21__08_02.log", de_cate_minute=45)
+    recenta = jurnal_de_rulare_goala(tmp_path, "2026_12_21__08_40.log", de_cate_minute=10)
+
+    exit_code = ruleaza_main_de_intretinere(monkeypatch, tmp_path, ["--delete-empty-trace-files=1", "--minutes-ago=30"])
+
+    assert exit_code == settings.EXIT_OK
+    assert not veche.exists()
+    assert recenta.exists()
+
+
+def test_intretinerea_fara_prag_sterge_rularile_goale_mai_vechi_de_o_ora(tmp_path, monkeypatch):
+    veche = jurnal_de_rulare_goala(tmp_path, "2026_12_21__08_02.log", de_cate_minute=90)
+    recenta = jurnal_de_rulare_goala(tmp_path, "2026_12_21__08_40.log", de_cate_minute=45)
+
+    exit_code = ruleaza_main_de_intretinere(monkeypatch, tmp_path, ["--delete-empty-trace-files=1"])
+
+    assert exit_code == settings.EXIT_OK
+    assert not veche.exists()
+    assert recenta.exists()
+
+
+def test_intretinerea_isi_scrie_jurnalul_cu_sufix_de_intretinere(tmp_path, monkeypatch):
+    jurnale = []
+    monkeypatch.setattr(sys, "argv", ["main.py", "--delete-empty-trace-files=1"])
+    monkeypatch.setattr(util, "getCfgVal", lambda section, name, ret_type=None: {
+        ("gesto", "branches"): ["Andalusia"],
+        ("gesto", "branches_monetare"): ["Andalusia"],
+        ("gesto", "trace_folder"): str(tmp_path),
+        ("winmentor", "companyName"): "Andalusia"}[(section, name)])
+    monkeypatch.setattr(util, "setup_logging", lambda *args, **kwargs: jurnale.append(kwargs.get("log_details")))
+
+    main.main()
+
+    # sufixul scoate jurnalul din cautarea watchdog-ului de rulari incheiate
+    assert jurnale == [settings.MAINTENANCE_LOG_DETAILS]
+
+
+def test_rularea_care_se_retrage_pentru_ca_DocImpServer_e_ocupat_isi_noteaza_marcajul(gesto, monkeypatch, caplog):
+    pornit_acum_o_minute = datetime.datetime.now() - datetime.timedelta(minutes=1)
+
+    with caplog.at_level(logging.INFO):
+        exit_code, porniri = ruleaza_main(monkeypatch, gesto, ["--markedForWinMentorExport=1"],
+                                          docimpserver_pornit_la=pornit_acum_o_minute)
+
+    assert exit_code == settings.EXIT_OK
+    assert porniri == []
+    assert settings.DOC_IMP_SERVER_BUSY in caplog.text
+    assert settings.DOC_IMP_SERVER_RUNNING not in caplog.text
