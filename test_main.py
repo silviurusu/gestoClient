@@ -668,3 +668,54 @@ def test_rezultatul_e_ultimul_rand_de_substanta_inainte_de_inchiderea_rularii(ge
     assert mesaje[-3] == settings.RUN_RESULT_EMPTY
     assert mesaje[-2] == "END"
     assert mesaje[-1].startswith("<<< main() - duration")
+
+
+def test_pre_verificarea_fara_operatii_si_fara_rapoarte_scrie_cate_un_marcaj_pentru_fiecare(gesto, monkeypatch, caplog):
+    raspunde_cu(gesto, 0)
+    gesto.numar_rapoarte = 0
+
+    with caplog.at_level(logging.INFO):
+        ruleaza_main(monkeypatch, gesto, ["--markedForWinMentorExport=1", "--exportWinMentorData=1"])
+
+    assert settings.NOTHING_TO_EXPORT in caplog.text
+    assert settings.NO_REPORTS_TO_EXPORT in caplog.text
+
+
+def test_pre_verificarea_doar_a_rapoartelor_scrie_doar_marcajul_rapoartelor(gesto, monkeypatch, caplog):
+    gesto.numar_rapoarte = 0
+
+    with caplog.at_level(logging.INFO):
+        ruleaza_main(monkeypatch, gesto, ["--exportWinMentorData=1"])
+
+    assert settings.NO_REPORTS_TO_EXPORT in caplog.text
+    assert settings.NOTHING_TO_EXPORT not in caplog.text
+
+
+def test_pre_verificarea_doar_a_operatiilor_nu_scrie_marcajul_rapoartelor(gesto, monkeypatch, caplog):
+    raspunde_cu(gesto, 0)
+
+    with caplog.at_level(logging.INFO):
+        ruleaza_main(monkeypatch, gesto, ["--markedForWinMentorExport=1"])
+
+    assert settings.NOTHING_TO_EXPORT in caplog.text
+    assert settings.NO_REPORTS_TO_EXPORT not in caplog.text
+
+
+def test_rularea_completa_fara_operatii_si_fara_rapoarte_scrie_si_marcajul_rapoartelor(gesto, monkeypatch, caplog):
+    raspunde_cu(gesto, 0)
+
+    with caplog.at_level(logging.INFO):
+        ruleaza_export_complet(monkeypatch, gesto, ["--markedForWinMentorExport=1", "--exportWinMentorData=1"])
+
+    assert settings.NOTHING_TO_EXPORT in caplog.text
+    assert settings.NO_REPORTS_TO_EXPORT in caplog.text
+
+
+def test_rularea_cu_raport_gasit_nu_scrie_marcajul_rapoartelor(gesto, monkeypatch, caplog):
+    raspunde_cu(gesto, 0)
+    raport_gasit(gesto)
+
+    with caplog.at_level(logging.INFO):
+        ruleaza_export_complet(monkeypatch, gesto, ["--markedForWinMentorExport=1", "--exportWinMentorData=1"])
+
+    assert settings.NO_REPORTS_TO_EXPORT not in caplog.text

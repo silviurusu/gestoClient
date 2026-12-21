@@ -47,7 +47,8 @@ def is_empty_run_log(file_path):
 
         tail = file.read().decode('utf-8', errors='replace')
 
-        return settings.NOTHING_TO_EXPORT in tail or settings.DOC_IMP_SERVER_BUSY in tail
+        return any(marker in tail for marker in (settings.NOTHING_TO_EXPORT, settings.NO_REPORTS_TO_EXPORT,
+                                                 settings.DOC_IMP_SERVER_BUSY))
 
 
 @decorators.time_log

@@ -1323,13 +1323,28 @@ def has_reports_to_export(baseURL, token):
                           lambda response: response["count"])
 
 
+def enabled_options(opts):
+    return {opt for opt, arg in opts if bool(int(arg))}
+
+
+def log_nothing_to_export(opts):
+    """Scrie, pentru fiecare fel de export pe care il cere rularea, ca Gesto n-are nimic de exportat."""
+    requested = enabled_options(opts)
+
+    if "--markedForWinMentorExport" in requested:
+        logger.info(settings.NOTHING_TO_EXPORT)
+
+    if "--exportWinMentorData" in requested:
+        logger.info(settings.NO_REPORTS_TO_EXPORT)
+
+
 def nothing_to_export_in_gesto(opts, baseURL, branch_token, company_token):
     """True cand rularea nu face decat exportul din Gesto si Gesto a raspuns sigur ca nu are nimic
     de exportat la niciuna dintre cererile ei; se intreaba doar ce rularea chiar ar cere."""
     if not only_gesto_export_requested(opts):
         return False
 
-    requested = {opt for opt, arg in opts if bool(int(arg))}
+    requested = enabled_options(opts)
 
     if "--markedForWinMentorExport" in requested and has_operations_marked_for_export(baseURL, branch_token):
         return False
@@ -1674,7 +1689,7 @@ def main():
         # ce exporta, deci nu o mai pornim. Doar pentru rularile care nu fac altceva.
         if nothing_to_export_in_gesto(opts, baseURL, tokens[branches[0]],
                                       util.getCfgVal("winmentor", "companyToken")):
-            logger.info(settings.NOTHING_TO_EXPORT)
+            log_nothing_to_export(opts)
             logger.info(settings.RUN_RESULT_EMPTY)
 
             return settings.EXIT_OK
@@ -1876,7 +1891,7 @@ def main():
         # marcajul curatarii jurnalelor: doar o rulare care nu face decat exportul din Gesto si
         # a aflat de la Gesto, la toate cererile, ca nu are nimic de exportat
         if only_gesto_export_requested(opts) and gesto_results and all(result is True for result in gesto_results):
-            logger.info(settings.NOTHING_TO_EXPORT)
+            log_nothing_to_export(opts)
 
         result = run_result(gesto_results)
 
