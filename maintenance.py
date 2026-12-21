@@ -67,13 +67,22 @@ def delete_empty_trace_files(minutes_ago, hours_back=None):
 
     for file_name in os.listdir(folder_path):
         file_path = os.path.join(folder_path, file_name)
-        modified = datetime.datetime.fromtimestamp(os.path.getmtime(file_path))
 
-        if modified < cutoff_date \
-        and (oldest_date is None or modified >= oldest_date) \
-        and is_empty_run_log(file_path):
-            os.remove(file_path)
-            deleted += 1
+        # un subfolder de arhiva nu e jurnal, iar un fisier blocat de alt proces nu trebuie sa
+        # opreasca curatarea celorlalte
+        if not os.path.isfile(file_path):
+            continue
+
+        try:
+            modified = datetime.datetime.fromtimestamp(os.path.getmtime(file_path))
+
+            if modified < cutoff_date \
+            and (oldest_date is None or modified >= oldest_date) \
+            and is_empty_run_log(file_path):
+                os.remove(file_path)
+                deleted += 1
+        except OSError as e:
+            logging.warning(f"nu pot sterge {file_name}: {e}")
 
     logging.info(f"{deleted} jurnale de rulari goale sterse")
 
