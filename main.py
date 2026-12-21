@@ -89,14 +89,13 @@ def adaugaMonetare(monetare):
 
 
 @decorators.time_log
-def generateMonetare(baseURL, branch, date):
+def generateMonetare(baseURL, branch, date, verify=False):
     company = winmentor.companyName
     logger.info("Generate monetare for {}, {}".format(branch, tokens[branch]))
 
     url = baseURL + "/products/summary/?"
     url += "type=sale"
 
-    verify=False # only for workOrders
     if verify:
         url += "&verify=1"
 
@@ -139,7 +138,7 @@ def generateMonetare(baseURL, branch, date):
                 adaugaMonetare([retJSON])
         elif isinstance(retJSON, list):
             adaugaMonetare([monetar for monetar in retJSON
-                            if not verify or retJSON["verify"] == "success"])
+                            if not verify or monetar["verify"] == "success"])
 
 
 @decorators.time_log
