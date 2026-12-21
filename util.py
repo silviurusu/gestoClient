@@ -496,8 +496,15 @@ def report_problem(subject, body, hours, emails=None, verify_text=True):
     logger.info("{}\n{}".format(meta, body))
 
     baseURL = getCfgVal("gesto", "url")
-    r = SESSION.post(baseURL + "/api/gestoProblems/", json=ngp_body)
+    token = getCfgVal("winmentor", "companyToken")
+
+    r = SESSION.post(baseURL + "/api/gestoProblems/", json=ngp_body, headers={'GESTOTOKEN': token})
     logger.info("{} - {}".format(r.status_code, r.text))
+
+    # un token respins nu trebuie sa opreasca exportul: raspunsul 422 nici nu are cheia `ngp`
+    if r.status_code != 200:
+        logger.error("Gesto a respins problema \"{}\": {} - {}".format(subject, r.status_code, r.text))
+        return False
 
     return r.json()["ngp"]
 
