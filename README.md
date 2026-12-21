@@ -49,13 +49,45 @@ Serviciul isi scrie jurnalul in `scheduler.log`, cu rotatie — nu in folderul d
 `--verify-last-run-finished` citeste fiecare fisier ca pe o rulare `main.py`. `config_local.ini`
 trebuie sa aiba si `[winmentor] loginUser`, `loginPassword`, `[gesto] trace_folder`.
 
+## Exportul operatiilor marcate: pre-verificare si curatarea jurnalelor
+
+`main.py --markedForWinMentorExport=1` (singur, fara alte actiuni) intreaba intai Gesto daca exista
+operatii marcate pentru export. Daca nu exista, iese cu `TASK_FINISHED` fara sa porneasca WinMentor
+(DocImpServer); Python, Django si cererile spre Gesto (tokenurile si pre-verificarea) tot se fac.
+La orice indoiala - cerere esuata, raspuns neasteptat, timeout de 30 s pe cerere - ruleaza complet.
+Doar operatiile se pre-verifica: raportul
+`/report/exportWinMentorData/` din Gesto isi construieste datele si poate marca raportul cu probleme
+chiar la GET, deci nu se poate interoga ieftin; rularile care il cer pornesc mereu complet.
+
+Pe Andalusia, `task_schedule/andalusia/scheduler.ini` foloseste asta: `export_operatii` ruleaza la
+cel mult 2 minute, iar rapoartele (`export`, `export_avize`) la cel mult 5. Cele trei joburi care
+pornesc DocImpServer au minute disjuncte (`test_scheduler_andalusia.py`).
+
+Fiecare rulare care n-are ce exporta lasa un jurnal in folderul de trace: cea fara nimic marcat in
+Gesto si cea retrasa fiindca DocImpServer face un import in curs. `main.py --delete-empty-trace-files=1
+[--minutes-ago=60]` sterge jurnalele lor mai vechi de prag; le recunoaste dupa
+`settings.NOTHING_TO_EXPORT`, respectiv `settings.DOC_IMP_SERVER_BUSY`, in ultimii 4 KB. Cele recente
+raman, ca watchdog-ul de mai jos sa gaseasca o rulare incheiata proaspata. Jobul `empty_trace_files`
+il ruleaza din ora in ora, la minutul 58.
+
+Dupa o schimbare de orar: `git pull` pe server si `nssm restart GestoScheduler` - `scheduler.py`
+citeste orarul doar la pornire.
+
 ## Verificarea ca importul nu s-a blocat
 
 `main.py --verify-last-run-finished=1` cauta cel mai recent log al unui run incheiat cu succes si, daca
-nu gaseste unul mai nou de 20 de minute, trimite push ([ntfy.sh](https://ntfy.sh), canalul
+nu gaseste unul mai nou de fereastra data de orar, trimite push ([ntfy.sh](https://ntfy.sh), canalul
 `gesto-push-general`) si mail. Ruleaza din Task Scheduler, nu din `scheduler.py`, ca sa prinda si cazul
 in care serviciul `GestoScheduler` a murit: `task_schedule/andalusia/WinMentor_verify_running.xml`,
-la 15 minute intre 06:15 si 21:15 (decalat fata de import, ca sa verifice run-ul precedent).
+la 15 minute intre 06:15 si 21:15 (:00, :15, :30, :45, deci cade peste `export` si `export_avize`;
+nu porneste DocImpServer, deci nu conteaza).
+
+Fereastra o calculeaza `util.run_cutoff` din orar: cel mai mare pas dintre ultimele trei porniri, plus
+`RUN_MARGIN` (5 minute). Cu `export_operatii` la 2 minute iese in jur de 7 minute, nu 20 ca la un orar de
+15. Un efect: fiecare rulare goala sau retrasa scrie `TASK_FINISHED`, deci un export de rapoarte care
+se blocheaza si e oprit de scheduler dupa `timeout` nu mai lasa watchdog-ul fara o rulare incheiata
+recenta, cum l-ar fi lasat un orar la 15 minute. Rularile oprite se vad in `scheduler.log` ("oprit dupa
+N s"); nu am verificat daca vreo alta ramura din `main.py` alarmeaza in acel caz.
 
 Un run e considerat incheiat cu succes daca ultima linie din log e marcajul `TASK_FINISHED`. Log-urile de
 maintenance (sufix `__maintenance`), cel in curs de scriere si cele in care `DocImpServer.exe` rula deja
