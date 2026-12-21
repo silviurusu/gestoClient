@@ -1159,9 +1159,14 @@ def getGestoDocuments(baseURL, branch, operationType, excludeCUI=None, endDate =
 
 @decorators.time_log
 def getExportWinMentorData():
+    """
+    @return: True doar cand Gesto a raspuns de la prima cerere ca nu e niciun raport de exportat;
+        la o cerere esuata, sau cand a gasit rapoarte, False
+    """
     baseURL = util.getCfgVal("gesto", "url")
     token = util.getCfgVal("winmentor", "companyToken")
     url = baseURL + "/report/exportWinMentorData/"
+    found_reports = False
 
     while True:
         # until no other exported report exists
@@ -1177,6 +1182,8 @@ def getExportWinMentorData():
             util.log_json(retJSON)
 
             if retJSON["report_id"] is not None:
+                found_reports = True
+
                 if isinstance(retJSON["report_data"], list):
                     # doar monetarele pot veni ca lista, cate unul pe POS;
                     # le adaug pe toate si raportul e reusit doar daca toate au reusit
@@ -1231,7 +1238,10 @@ def getExportWinMentorData():
                     break
             else:
                 logger.info("report id is null")
-                break
+
+                return not found_reports
+
+    return False
 
 
 def operationsMarkedForWinMentorExportURL(baseURL):
@@ -1261,6 +1271,17 @@ def only_marked_operations_requested(opts):
 PRECHECK_TIMEOUT = 30
 
 
+GESTO_EXPORT_OPTIONS = ("--markedForWinMentorExport", "--exportWinMentorData")
+
+
+def only_gesto_export_requested(opts):
+    """True cand rularea nu face decat exportul operatiilor marcate si/sau al rapoartelor din Gesto;
+    numai o astfel de rulare poate fi declarata goala dupa ce ambele au raspuns ca nu e nimic."""
+    actions = {opt for opt, arg in opts if opt not in NON_ACTION_OPTIONS and bool(int(arg))}
+
+    return bool(actions) and actions <= set(GESTO_EXPORT_OPTIONS)
+
+
 def has_operations_marked_for_export(baseURL, token):
     """False doar cand Gesto raspunde sigur ca nu e nicio operatie marcata pentru export.
 
@@ -1286,6 +1307,8 @@ def has_operations_marked_for_export(baseURL, token):
 def getGestoDocumentsMarkedForWinMentorExport(baseURL, branch):
     """
     @param branch: Gesto branch used for request
+    @return: True doar cand Gesto a raspuns ca nu e nicio operatie marcata; la o cerere esuata,
+        sau cand a gasit operatii, False
     """
 
     logger.info("Getting all operations marked for WinMentorExport")
@@ -1306,7 +1329,7 @@ def getGestoDocumentsMarkedForWinMentorExport(baseURL, branch):
         totalRecords = retJSON["range"]["totalRecords"]
         logger.info("{} operations".format(totalRecords))
         if totalRecords == 0:
-            return
+            return True
 
         # if retJSON["data"][0]["simbolWinMentorReception"] in [None, "nil"]:
         #     if retJSON["data"][0]["type"] == "supplyOrder":
@@ -1373,6 +1396,8 @@ def getGestoDocumentsMarkedForWinMentorExport(baseURL, branch):
 
             # if ctr==1:
             #     1/0
+
+    return False
 
 
 def main():
@@ -1443,7 +1468,7 @@ def main():
         exportWinMentorData = False
 
         days_ago = 100
-        minutes_ago = 60
+        minutes_ago = 15
         hours_back = None
         do_verify_last_run_finished = False
         do_delete_old_trace_files = False
@@ -1658,14 +1683,16 @@ def main():
         endDate = endDate.replace(hour=23, minute=59, second=59)
         logger.info("Using end date: {}".format(endDate))
 
+        nothing_found = True
+
         if markedForWinMentorExport:
-            getGestoDocumentsMarkedForWinMentorExport(
+            nothing_found = getGestoDocumentsMarkedForWinMentorExport(
                             baseURL = baseURL,
                             branch = branches[0]
-                        )
+                        ) and nothing_found
 
         if exportWinMentorData:
-            getExportWinMentorData()
+            nothing_found = getExportWinMentorData() and nothing_found
 
         if doExportReceptions:
             # if dt.now().hour == 13:
@@ -1804,6 +1831,11 @@ def main():
         winmentor.sendPartnersMail()
         winmentor.sendIncorrectWinMentorProductsMail()
         winmentor.sendComenziWithProblemsMail()
+
+        # marcajul curatarii jurnalelor: doar o rulare care nu face decat exportul din Gesto si
+        # a aflat de la Gesto ca nu are nimic de exportat
+        if only_gesto_export_requested(opts) and nothing_found:
+            logger.info(settings.NOTHING_TO_EXPORT)
 
         return settings.EXIT_OK
 
