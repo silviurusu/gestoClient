@@ -49,15 +49,23 @@ Serviciul isi scrie jurnalul in `scheduler.log`, cu rotatie — nu in folderul d
 `--verify-last-run-finished` citeste fiecare fisier ca pe o rulare `main.py`. `config_local.ini`
 trebuie sa aiba si `[winmentor] loginUser`, `loginPassword`, `[gesto] trace_folder`.
 
-## Exportul operatiilor marcate: pre-verificare si curatarea jurnalelor
+## Exportul din Gesto: pre-verificare si curatarea jurnalelor
 
-`main.py --markedForWinMentorExport=1` (singur, fara alte actiuni) intreaba intai Gesto daca exista
-operatii marcate pentru export. Daca nu exista, iese cu `TASK_FINISHED` fara sa porneasca WinMentor
-(DocImpServer); Python, Django si cererile spre Gesto (tokenurile si pre-verificarea) tot se fac.
-La orice indoiala - cerere esuata, raspuns neasteptat, timeout de 30 s pe cerere - ruleaza complet.
-Doar operatiile se pre-verifica: raportul
-`/report/exportWinMentorData/` din Gesto isi construieste datele si poate marca raportul cu probleme
-chiar la GET, deci nu se poate interoga ieftin; rularile care il cer pornesc mereu complet.
+O rulare `main.py` care nu face decat exportul din Gesto (`--markedForWinMentorExport=1` si/sau
+`--exportWinMentorData=1`, fara alte actiuni) intreaba intai Gesto daca are ceva de exportat, numai
+pentru ce cere rularea:
+- operatiile marcate: `/operations/?&markedForWinMentorExport=1...`, cu tokenul sucursalei;
+- rapoartele: `GET /report/exportWinMentorData/count/`, cu tokenul firmei, raspuns `{"count": N}`.
+  Gesto numara randurile firmei din coada de export: cele neexportate si fara probleme, plus cele
+  esuate la care au trecut 30 de minute de la ultima incercare si ziua raportului e din ultimele 7 zile.
+  Nu construieste rapoartele si nu scrie nimic. Clientul nu trimite `?branches=`, ca exportul propriu-zis.
+
+Daca niciuna nu are nimic, rularea iese cu `TASK_FINISHED` fara sa porneasca WinMentor (DocImpServer);
+Python, Django si cererile spre Gesto (tokenurile si pre-verificarea) tot se fac. Numai `count == 0` opreste
+exportul: la orice indoiala - cerere esuata, raspuns neasteptat (eroare, pagina de login, fara `count`),
+timeout de 30 s pe cerere, Gesto vechi care raspunde 404 - rularea e completa. Handler-ul
+`/report/exportWinMentorData/` nu se foloseste la pre-verificare: isi construieste datele si poate marca
+raportul cu probleme chiar la GET.
 
 Pe Andalusia, `task_schedule/andalusia/scheduler.ini` foloseste asta: `export_operatii` ruleaza la
 cel mult 2 minute, iar rapoartele (`export`, `export_avize`) la cel mult 5. Cele trei joburi care

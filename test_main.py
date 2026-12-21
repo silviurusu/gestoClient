@@ -18,6 +18,7 @@ import settings
 import util
 
 OPERATII_MARCATE = "/operations/?&markedForWinMentorExport=1&onlyKeepStockProducts=1"
+RAPOARTE_DE_EXPORTAT = "/report/exportWinMentorData/count/"
 
 
 class Gesto:
@@ -30,6 +31,8 @@ class Gesto:
         self.intarziere = 0
         self.operatii_succesive = []
         self.raport = json.dumps({"report_id": None, "report_data": None, "remaining_reports": 0}).encode()
+        # None = Gesto vechi, fara endpoint-ul de numarare (raspunde 404)
+        self.numar_rapoarte = None
         self.cereri = []
 
 
@@ -46,7 +49,13 @@ def gesto():
                 self.close_connection = True
                 return
 
-            if self.path.startswith("/report/exportWinMentorData/"):
+            if self.path == RAPOARTE_DE_EXPORTAT:
+                if comportament.numar_rapoarte is None:
+                    self.send_error(404)
+                    return
+
+                body = json.dumps({"count": comportament.numar_rapoarte}).encode()
+            elif self.path.startswith("/report/exportWinMentorData/"):
                 body = comportament.raport
             elif comportament.operatii_succesive:
                 body = comportament.operatii_succesive.pop(0)
@@ -132,6 +141,56 @@ def test_pre_verificarea_trimite_tokenul_dat(gesto):
     assert [token for _, token in gesto.cereri] == ["tokenFirma"]
 
 
+def test_niciun_raport_de_exportat_nu_cere_rulare(gesto):
+    gesto.numar_rapoarte = 0
+
+    assert main.has_reports_to_export(gesto.url, "tokenFirma") is False
+
+
+def test_rapoarte_de_exportat_cer_rulare(gesto):
+    gesto.numar_rapoarte = 3
+
+    assert main.has_reports_to_export(gesto.url, "tokenFirma") is True
+
+
+def test_pre_verificarea_rapoartelor_trimite_tokenul_dat_la_adresa_de_numarare(gesto):
+    gesto.numar_rapoarte = 0
+
+    main.has_reports_to_export(gesto.url, "tokenFirma")
+
+    assert gesto.cereri == [(RAPOARTE_DE_EXPORTAT, "tokenFirma")]
+
+
+def test_gesto_fara_endpointul_de_numarare_cere_rulare(gesto, caplog):
+    # Gesto vechi: 404
+    assert main.has_reports_to_export(gesto.url, "tokenFirma") is True
+    assert "Pre-verificarea rapoartelor de exportat: Gesto a raspuns 404, rulez complet" in caplog.text
+
+
+def test_raspuns_respins_la_numararea_rapoartelor_cere_rulare(gesto, caplog):
+    gesto.numar_rapoarte = 0
+    gesto.status = 500
+
+    assert main.has_reports_to_export(gesto.url, "tokenFirma") is True
+    assert "Gesto a raspuns 500, rulez complet" in caplog.text
+
+
+def test_conexiune_inchisa_la_numararea_rapoartelor_cere_rulare(gesto, caplog):
+    gesto.inchide_conexiunea = True
+
+    assert main.has_reports_to_export(gesto.url, "tokenFirma") is True
+    assert "Pre-verificarea rapoartelor de exportat a esuat, rulez complet" in caplog.text
+
+
+def test_gesto_care_nu_numara_rapoartele_la_timp_cere_rulare(gesto, monkeypatch, caplog):
+    monkeypatch.setattr(main, "PRECHECK_TIMEOUT", 0.2)
+    gesto.numar_rapoarte = 0
+    gesto.intarziere = 1
+
+    assert main.has_reports_to_export(gesto.url, "tokenFirma") is True
+    assert "Pre-verificarea rapoartelor de exportat a esuat, rulez complet" in caplog.text
+
+
 def test_pre_verificarea_intreaba_Gesto_exact_ca_preluarea_operatiilor(gesto, monkeypatch):
     monkeypatch.setattr(main, "tokens", {"Andalusia": "tokenFirma"}, raising=False)
     monkeypatch.setattr(main, "logger", logging.getLogger("test_main"), raising=False)
@@ -147,7 +206,13 @@ def test_pre_verificarea_intreaba_Gesto_exact_ca_preluarea_operatiilor(gesto, mo
 def test_doar_operatiile_marcate_cer_pre_verificare():
     opts = [("--markedForWinMentorExport", "1")]
 
-    assert main.only_marked_operations_requested(opts) is True
+    assert main.only_gesto_export_requested(opts) is True
+
+
+def test_doar_rapoartele_de_exportat_cer_pre_verificare():
+    opts = [("--exportWinMentorData", "1")]
+
+    assert main.only_gesto_export_requested(opts) is True
 
 
 def test_optiunile_care_nu_sunt_actiuni_nu_scot_rularea_din_pre_verificare():
@@ -159,38 +224,31 @@ def test_optiunile_care_nu_sunt_actiuni_nu_scot_rularea_din_pre_verificare():
         ("--days-ago", "100"),
     ]
 
-    assert main.only_marked_operations_requested(opts) is True
+    assert main.only_gesto_export_requested(opts) is True
 
 
 @pytest.mark.parametrize("alta_actiune", [
-    "--exportWinMentorData",
     "--importAvize",
     "--importFacturiIntrare",
     "--exportReceptions",
     "--exportComenziGest",
 ])
 def test_rularea_cu_alta_actiune_nu_se_pre_verifica(alta_actiune):
-    opts = [("--markedForWinMentorExport", "1"), (alta_actiune, "1")]
+    opts = [("--markedForWinMentorExport", "1"), ("--exportWinMentorData", "1"), (alta_actiune, "1")]
 
-    assert main.only_marked_operations_requested(opts) is False
+    assert main.only_gesto_export_requested(opts) is False
 
 
 def test_alta_actiune_oprita_cu_0_nu_scoate_rularea_din_pre_verificare():
-    opts = [("--markedForWinMentorExport", "1"), ("--exportWinMentorData", "0")]
+    opts = [("--markedForWinMentorExport", "1"), ("--importAvize", "0")]
 
-    assert main.only_marked_operations_requested(opts) is True
-
-
-def test_rularea_fara_operatiile_marcate_nu_se_pre_verifica():
-    opts = [("--exportWinMentorData", "1")]
-
-    assert main.only_marked_operations_requested(opts) is False
+    assert main.only_gesto_export_requested(opts) is True
 
 
 def test_operatiile_marcate_oprite_cu_0_nu_se_pre_verifica():
     opts = [("--markedForWinMentorExport", "0")]
 
-    assert main.only_marked_operations_requested(opts) is False
+    assert main.only_gesto_export_requested(opts) is False
 
 
 class WinMentorPornit(Exception):
@@ -266,10 +324,71 @@ def test_cu_operatii_marcate_rularea_porneste_WinMentor(gesto, monkeypatch):
     assert len(porniri) == 1
 
 
-def test_rularea_cu_si_alte_actiuni_porneste_WinMentor_fara_pre_verificare(gesto, monkeypatch):
+def test_fara_operatii_si_fara_rapoarte_rularea_se_incheie_fara_sa_porneasca_WinMentor(gesto, monkeypatch, caplog):
+    raspunde_cu(gesto, 0)
+    gesto.numar_rapoarte = 0
+
+    with caplog.at_level(logging.INFO):
+        exit_code, porniri = ruleaza_main(monkeypatch, gesto, ["--markedForWinMentorExport=1", "--exportWinMentorData=1"])
+
+    assert exit_code == settings.EXIT_OK
+    assert porniri == []
+    assert [path for path, _ in gesto.cereri] == [OPERATII_MARCATE, RAPOARTE_DE_EXPORTAT]
+    assert settings.NOTHING_TO_EXPORT in caplog.text
+    assert settings.RUN_RESULT_EMPTY in caplog.text
+
+
+def test_fara_operatii_dar_cu_rapoarte_rularea_porneste_WinMentor(gesto, monkeypatch):
+    raspunde_cu(gesto, 0)
+    gesto.numar_rapoarte = 2
+
+    exit_code, porniri = ruleaza_main(monkeypatch, gesto, ["--markedForWinMentorExport=1", "--exportWinMentorData=1"])
+
+    assert len(porniri) == 1
+
+
+def test_cu_operatii_dar_fara_rapoarte_rularea_porneste_WinMentor_fara_sa_numere_rapoartele(gesto, monkeypatch):
+    raspunde_cu(gesto, 2)
+    gesto.numar_rapoarte = 0
+
+    exit_code, porniri = ruleaza_main(monkeypatch, gesto, ["--markedForWinMentorExport=1", "--exportWinMentorData=1"])
+
+    assert len(porniri) == 1
+    assert [path for path, _ in gesto.cereri] == [OPERATII_MARCATE]
+
+
+def test_fara_operatii_si_cu_gesto_fara_endpointul_de_numarare_rularea_porneste_WinMentor(gesto, monkeypatch):
     raspunde_cu(gesto, 0)
 
     exit_code, porniri = ruleaza_main(monkeypatch, gesto, ["--markedForWinMentorExport=1", "--exportWinMentorData=1"])
+
+    assert len(porniri) == 1
+
+
+def test_doar_rapoarte_fara_niciunul_de_exportat_se_incheie_fara_sa_porneasca_WinMentor(gesto, monkeypatch):
+    gesto.numar_rapoarte = 0
+
+    exit_code, porniri = ruleaza_main(monkeypatch, gesto, ["--exportWinMentorData=1"])
+
+    assert exit_code == settings.EXIT_OK
+    assert porniri == []
+    assert [path for path, _ in gesto.cereri] == [RAPOARTE_DE_EXPORTAT]
+
+
+def test_rapoartele_se_numara_cu_tokenul_firmei(gesto, monkeypatch):
+    gesto.numar_rapoarte = 0
+
+    ruleaza_main(monkeypatch, gesto, ["--exportWinMentorData=1"])
+
+    assert gesto.cereri == [(RAPOARTE_DE_EXPORTAT, "tokenFirma")]
+
+
+def test_rularea_cu_alta_actiune_porneste_WinMentor_fara_pre_verificare(gesto, monkeypatch):
+    raspunde_cu(gesto, 0)
+    gesto.numar_rapoarte = 0
+
+    exit_code, porniri = ruleaza_main(
+        monkeypatch, gesto, ["--markedForWinMentorExport=1", "--exportWinMentorData=1", "--importAvize=1"])
 
     assert len(porniri) == 1
     assert gesto.cereri == []
