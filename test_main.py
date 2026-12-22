@@ -732,13 +732,15 @@ def test_rularea_cu_raport_gasit_nu_scrie_marcajul_rapoartelor(gesto, monkeypatc
     assert settings.NO_REPORTS_TO_EXPORT not in caplog.text
 
 
-def preia_operatiile(gesto, monkeypatch, operatii, server=None):
+def preia_operatiile(gesto, monkeypatch, operatii, server=None, firma="Andalusia"):
     """Ruleaza preluarea operatiilor marcate cu un WinMentor Andalusia real, cu Mentor simulat."""
     gesto.body = json.dumps({"range": {"totalRecords": len(operatii)}, "data": operatii}).encode()
     server = server or FakeDocImpServer()
     monkeypatch.setattr(main, "tokens", {"Andalusia": "tokenFirma"}, raising=False)
     monkeypatch.setattr(main, "logger", logging.getLogger("test_main"), raising=False)
-    monkeypatch.setattr(main, "winmentor", andalusia(monkeypatch, server), raising=False)
+    wm = andalusia(monkeypatch, server)
+    wm.companyName = firma
+    monkeypatch.setattr(main, "winmentor", wm, raising=False)
 
     main.getGestoDocumentsMarkedForWinMentorExport(gesto.url, "Andalusia")
 
@@ -766,3 +768,10 @@ def test_tipul_necunoscut_nu_e_confirmat_si_nu_opreste_restul_rularii(gesto, mon
 
     assert gesto.puturi == ["/operations/22/exportedWinMentor/"]
     assert "ceva_nou" in caplog.text
+
+
+def test_avizul_la_alta_firma_nu_se_trimite_si_ramane_confirmat_ca_inainte(gesto, monkeypatch):
+    server = preia_operatiile(gesto, monkeypatch, [aviz(id=11)], firma="Panemar morarit si panificatie SRL")
+
+    assert server.documente == []
+    assert gesto.puturi == ["/operations/11/exportedWinMentor/"]

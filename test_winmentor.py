@@ -61,6 +61,7 @@ def operatie(tip="scrap", documentNo=1000005, items=None, **campuri):
         "type": tip,
         "documentNo": documentNo,
         "documentDate": ZI.timestamp(),
+        "operationDateHuman": "10/12/2026 00:00:00",
         "branch": "Shop City",
         "simbolWinMentorDeliveryNote": "SHOP_CITY",
         "simbolWinMentorReception": "7",
@@ -296,7 +297,7 @@ def test_avizul_fara_produse_nu_trimite_nimic(monkeypatch):
 def test_aviz_cu_produs_fara_cod_in_mentor_intoarce_False(monkeypatch):
     server = FakeDocImpServer()
     wm = andalusia(monkeypatch, server)
-    monkeypatch.setattr(wm, "productsAreOK", lambda *args, **kwargs: False)
+    item = {"code": "9", "winMentorCode": "NEEXISTENT", "qty": 1, "listPrice": 5.0}
 
-    assert wm.addWorkOrderFromOperation(aviz()) is False
+    assert wm.addWorkOrderFromOperation(aviz(items=[item])) is False
     assert server.documente == []
