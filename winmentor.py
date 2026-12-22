@@ -3450,6 +3450,10 @@ class WinMentor(object):
 
     @decorators.time_log
     def addWorkOrderFromOperation(self, gestoData):
+        if self.companyName == "Andalusia" and gestoData["type"] == "return":
+            # la Andalusia marfa returnata iese din magazin ca diminuare de stoc
+            return self.addNotaDiminuareStoc(gestoData)
+
         if len(gestoData["items"]) == 0:
             self.logger.info("Nu am nici un produs pe operatie")
             return True
@@ -3529,8 +3533,6 @@ class WinMentor(object):
             # wmGestiune = "DMR"
             if self.companyName == "Panemar morarit si panificatie SRL":
                 wmGestiune = "DMP"
-            elif self.companyName == "Andalusia":
-                wmGestiune = "PER"
         elif gestoData["type"] == "notaConstatareDiferente":
             wmGestiune = "DepProdFinite"
         elif gestoData["type"] == "deliveryNote":
@@ -3574,7 +3576,7 @@ class WinMentor(object):
             else:
                 codExternArticol = wmArticol["CodExternIntern"]
                 um = wmArticol["DenUM"]
-                if gestoData["type"] in ["return", "scrap", "deliveryNote"]:
+                if gestoData["type"] == "deliveryNote":
                     cheie_pret = "PretReferinta"
                 else:
                     cheie_pret = "PretVanzareFaraTVA"
@@ -3601,7 +3603,7 @@ class WinMentor(object):
             articoleWMDoc.append({
                         "codExternArticol": codExternArticol,
                         "um": um,
-                        "cant": abs(item["qty"]) if gestoData["type"] == "scrap" else item["qty"],
+                        "cant": item["qty"],
                         # "pret": item["listVal"]/item["qty"],
                         "pret": pret,
                         "simbGest": simbGest

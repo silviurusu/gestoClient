@@ -187,6 +187,33 @@ def test_observatiile_rebutului_spun_tipul_detaliile_si_magazinul(monkeypatch):
     assert document(server)["Observatii"] == "Rebut, Expirat, Shop City"
 
 
+def test_returul_andalusia_pleaca_ca_diminuare_DS_G_din_gestiunea_magazinului(monkeypatch):
+    server = FakeDocImpServer()
+    wm = andalusia(monkeypatch, server)
+
+    assert wm.addWorkOrderFromOperation(operatie(tip="return")) is True
+
+    doc = document(server)
+    assert doc["SimbolCarnet"] == "DS_G"
+    assert doc["NrDoc"] == str(7 * 10000000 + 1000005)
+    assert doc["Item_1"] == "EXT1;BUC;3;SHOP_CITY;4.5;4.5"
+    assert doc["Observatii"] == "Retur, Shop City"
+    assert server.reglari == [0]
+
+
+def test_rebut_si_retur_cu_acelasi_numar_nu_se_ciocnesc(monkeypatch):
+    server = FakeDocImpServer()
+    wm = andalusia(monkeypatch, server)
+
+    wm.addWorkOrderFromOperation(operatie(tip="return", documentNo=101703))
+    wm.addNotaDiminuareStoc(operatie(tip="scrap", documentNo=101703))
+
+    retur, rebut = (dict(l.split("=", 1) for l in doc if "=" in l) for doc in server.documente)
+    assert retur["SimbolCarnet"] == rebut["SimbolCarnet"] == "DS_G"
+    assert retur["NrDoc"] == str(7 * 10000000 + 101703)
+    assert rebut["NrDoc"] != retur["NrDoc"]
+
+
 def aviz(documentNo=1000011, destinatie="IULIUS", **campuri):
     """Aviz intre doua magazine: Gesto trimite simbolul WinMentor al magazinului destinatie."""
     return operatie(
