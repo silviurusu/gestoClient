@@ -19,6 +19,7 @@ class FakeDocImpServer:
     def __init__(self, erori=None):
         self.erori = erori
         self.documente = []
+        self.reglari = []
 
     def SetDocsData(self, linii):
         self.documente.append(linii)
@@ -27,6 +28,13 @@ class FakeDocImpServer:
         return 0 if self.erori else 1
 
     def ImportaTransferuri(self):
+        return 1
+
+    def ReglareInventarValida(self, tip):
+        return 0 if self.erori is not None else 1
+
+    def ImportaReglareInventar(self, tip):
+        self.reglari.append(tip)
         return 1
 
     def GetListaErori(self):
@@ -65,6 +73,8 @@ def operatie(tip="scrap", documentNo=1000005, items=None, **campuri):
         "branch": "Shop City",
         "simbolWinMentorDeliveryNote": "SHOP_CITY",
         "simbolWinMentorReception": "7",
+        "category": "nil",
+        "details": "nil",
         "items": items if items is not None else [
             {"code": "1", "winMentorCode": "P1", "qty": 3, "listPrice": 5.0},
         ],
@@ -79,47 +89,32 @@ def document(server):
     return dict(linie.split("=", 1) for linie in server.documente[0] if "=" in linie)
 
 
-def test_rebutul_andalusia_pleaca_ca_transfer_din_magazin_in_PER(monkeypatch):
+NR_REBUT = 7 * 10000000 + 5000000 + 1000005
+
+
+def test_rebutul_andalusia_pleaca_ca_diminuare_DS_G_din_gestiunea_magazinului(monkeypatch):
     server = FakeDocImpServer()
     wm = andalusia(monkeypatch, server)
 
     assert wm.addNotaDiminuareStoc(operatie()) is True
 
     doc = document(server)
-    assert doc["SimbolCarnet"] == "NTR_G"
-    assert doc["GestDest"] == "PER"
-    assert doc["Item_1"].startswith("EXT1;BUC;3;4.5;SHOP_CITY")
+    assert doc["Tipdocument"] == "DIMINUARE DE STOC"
+    assert doc["SimbolCarnet"] == "DS_G"
+    assert doc["Operat"] == "D"
+    assert doc["Item_1"] == "EXT1;BUC;3;SHOP_CITY;4.5;4.5"
+    assert server.reglari == [0]
 
 
-def test_rebutul_are_numarul_deplasat_cu_5_milioane_fata_de_retur(monkeypatch):
+def test_rebutul_are_numarul_deplasat_cu_5_milioane(monkeypatch):
     server = FakeDocImpServer()
     wm = andalusia(monkeypatch, server)
 
     wm.addNotaDiminuareStoc(operatie(documentNo=1000005))
 
-    assert document(server)["NrDoc"] == str(7 * 10000000 + 5000000 + 1000005)
-
-
-def test_rebut_si_retur_cu_acelasi_numar_nu_se_ciocnesc(monkeypatch):
-    server = FakeDocImpServer()
-    wm = andalusia(monkeypatch, server)
-
-    wm.addWorkOrderFromOperation(operatie(tip="return", documentNo=101703))
-    wm.addNotaDiminuareStoc(operatie(tip="scrap", documentNo=101703))
-
-    retur, rebut = (dict(l.split("=", 1) for l in doc if "=" in l) for doc in server.documente)
-    assert retur["NrDoc"] == str(7 * 10000000 + 101703)
-    assert rebut["NrDoc"] != retur["NrDoc"]
-
-
-def test_rebutul_deja_in_mentor_nu_se_mai_trimite_si_e_dat_ca_exportat(monkeypatch):
-    server = FakeDocImpServer()
-    nr = 7 * 10000000 + 5000000 + 1000005
-    wm = andalusia(monkeypatch, server, transferuri_existente=[nr])
-
-    assert wm.addNotaDiminuareStoc(operatie(documentNo=1000005)) is True
-
-    assert server.documente == []
+    doc = document(server)
+    assert doc["SimbolCarnet"] == "DS_G"
+    assert doc["NrDoc"] == str(NR_REBUT)
 
 
 def test_rebutul_respins_cu_203_documentul_exista_deja_e_dat_ca_exportat(monkeypatch):
@@ -127,10 +122,26 @@ def test_rebutul_respins_cu_203_documentul_exista_deja_e_dat_ca_exportat(monkeyp
     wm = andalusia(monkeypatch, server)
 
     assert wm.addNotaDiminuareStoc(operatie()) is True
+    assert document(server)["SimbolCarnet"] == "DS_G"
 
 
 def test_rebutul_respins_de_mentor_intoarce_False_fara_exceptie(monkeypatch):
     server = FakeDocImpServer(erori=("118;Cod articol inexistent",))
+    wm = andalusia(monkeypatch, server)
+
+    assert wm.addNotaDiminuareStoc(operatie()) is False
+    assert document(server)["SimbolCarnet"] == "DS_G"
+
+
+def test_rebutul_respins_fara_lista_de_erori_intoarce_False_fara_exceptie(monkeypatch):
+    server = FakeDocImpServer(erori=())
+    wm = andalusia(monkeypatch, server)
+
+    assert wm.addNotaDiminuareStoc(operatie()) is False
+
+
+def test_rebutul_respins_cu_o_eroare_care_doar_contine_203_intoarce_False(monkeypatch):
+    server = FakeDocImpServer(erori=("1203;Alta eroare",))
     wm = andalusia(monkeypatch, server)
 
     assert wm.addNotaDiminuareStoc(operatie()) is False
@@ -139,9 +150,9 @@ def test_rebutul_respins_de_mentor_intoarce_False_fara_exceptie(monkeypatch):
 def test_rebut_cu_produs_fara_cod_in_mentor_intoarce_False(monkeypatch):
     server = FakeDocImpServer()
     wm = andalusia(monkeypatch, server)
-    monkeypatch.setattr(wm, "productsAreOK", lambda *args, **kwargs: False)
+    item = {"code": "9", "winMentorCode": "NEEXISTENT", "qty": 1, "listPrice": 5.0}
 
-    assert wm.addNotaDiminuareStoc(operatie()) is False
+    assert wm.addNotaDiminuareStoc(operatie(items=[item])) is False
     assert server.documente == []
 
 
@@ -168,7 +179,7 @@ def test_pretul_de_lista_din_gesto_tine_locul_pretului_de_referinta_lipsa(monkey
 
     wm.addNotaDiminuareStoc(operatie(items=[item]))
 
-    assert document(server)["Item_1"].startswith("EXT2;KG;1;8.000000")
+    assert document(server)["Item_1"].startswith("EXT2;KG;1;SHOP_CITY;8.000000")
 
 
 def test_cantitatea_rebutului_se_trimite_pozitiva(monkeypatch):
@@ -178,7 +189,43 @@ def test_cantitatea_rebutului_se_trimite_pozitiva(monkeypatch):
 
     wm.addNotaDiminuareStoc(operatie(items=[item]))
 
-    assert document(server)["Item_1"].startswith("EXT1;BUC;3;")
+    assert document(server)["Item_1"].startswith("EXT1;BUC;3;SHOP_CITY;")
+
+
+def test_observatiile_rebutului_spun_tipul_detaliile_si_magazinul(monkeypatch):
+    server = FakeDocImpServer()
+    wm = andalusia(monkeypatch, server)
+
+    wm.addNotaDiminuareStoc(operatie(details="Expirat"))
+
+    assert document(server)["Observatii"] == "Rebut, Expirat, Shop City"
+
+
+def test_returul_andalusia_pleaca_ca_diminuare_DS_G_din_gestiunea_magazinului(monkeypatch):
+    server = FakeDocImpServer()
+    wm = andalusia(monkeypatch, server)
+
+    assert wm.addWorkOrderFromOperation(operatie(tip="return")) is True
+
+    doc = document(server)
+    assert doc["SimbolCarnet"] == "DS_G"
+    assert doc["NrDoc"] == str(7 * 10000000 + 1000005)
+    assert doc["Item_1"] == "EXT1;BUC;3;SHOP_CITY;4.5;4.5"
+    assert doc["Observatii"] == "Retur, Shop City"
+    assert server.reglari == [0]
+
+
+def test_rebut_si_retur_cu_acelasi_numar_nu_se_ciocnesc(monkeypatch):
+    server = FakeDocImpServer()
+    wm = andalusia(monkeypatch, server)
+
+    wm.addWorkOrderFromOperation(operatie(tip="return", documentNo=101703))
+    wm.addNotaDiminuareStoc(operatie(tip="scrap", documentNo=101703))
+
+    retur, rebut = (dict(l.split("=", 1) for l in doc if "=" in l) for doc in server.documente)
+    assert retur["SimbolCarnet"] == rebut["SimbolCarnet"] == "DS_G"
+    assert retur["NrDoc"] == str(7 * 10000000 + 101703)
+    assert rebut["NrDoc"] != retur["NrDoc"]
 
 
 def aviz(documentNo=1000011, destinatie="IULIUS", **campuri):

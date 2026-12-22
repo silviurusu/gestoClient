@@ -3205,12 +3205,25 @@ class WinMentor(object):
         return ret
 
 
+    def nrDocMagazin(self, gestoData):
+        """Numarul documentului in Mentor pentru o operatie a unui magazin.
+
+        Rebuturile, retururile si avizele unui magazin au numerotari care se suprapun, asa ca rebutul si avizul
+        sunt deplasate: transferExists compara doar numarul, iar rebutul si returul stau pe acelasi carnet DS_G.
+        """
+        nrDoc = int(gestoData["simbolWinMentorReception"]) * 10000000 + gestoData["documentNo"]
+
+        if gestoData["type"] == "scrap":
+            nrDoc += SCRAP_NRDOC_OFFSET
+        elif gestoData["type"] == "deliveryNote":
+            nrDoc += AVIZ_NRDOC_OFFSET
+
+        return nrDoc
+
+
     @decorators.time_log
     def addNotaDiminuareStoc(self, gestoData):
         # gestoData["items"][0]["winMentorCode"] = "G_1005"
-
-        if self.companyName == "Andalusia":
-            return self.addWorkOrderFromOperation(gestoData)
 
         if len(gestoData["items"]) == 0:
             self.logger.info("Nu am nici un produs pe rebut")
@@ -3222,6 +3235,9 @@ class WinMentor(object):
             campPret = "PretVanzareFaraTVA"
             art_key = "winMentorCode"
             simbGest = "Magazin {}P".format(gestoData["branch"][:2])
+        elif self.companyName == "Andalusia":
+            branch_code = gestoData["simbolWinMentorDeliveryNote"]
+            art_key = "winMentorCode"
         else:
             1/0
 
@@ -3229,6 +3245,10 @@ class WinMentor(object):
         if wmGestiune is None:
             self.logger.info("Nu am gasit gestiunea")
             return False
+
+        if self.companyName == "Andalusia":
+            # marfa iese din gestiunea magazinului
+            simbGest = wmGestiune
 
         # Seteaza luna si anul in WinMentor
         opDate = dt.fromtimestamp(gestoData["documentDate"], datetime.UTC)
@@ -3275,13 +3295,23 @@ class WinMentor(object):
             wmArticol = self.getProduct(item[art_key])
             self.logger.debug("wmArticol: \n{}".format(wmArticol))
 
-            # pret = round(item["listVal"]/item["qty"]/((100.0+item["vat"]) /100), 2)
-            pret = wmArticol[campPret]
+            if self.companyName == "Andalusia":
+                codExternArticol = wmArticol["CodExternIntern"]
+                # rebuturile vin cu cantitate negativa
+                cant = abs(item["qty"])
+                pret = wmArticol["PretReferinta"]
+                if pret == "":
+                    pret = item["listPrice"]
+            else:
+                codExternArticol = item[art_key]
+                cant = item["qty"]
+                # pret = round(item["listVal"]/item["qty"]/((100.0+item["vat"]) /100), 2)
+                pret = wmArticol[campPret]
 
             articoleWMDoc.append({
-                        "codExternArticol": item[art_key],
+                        "codExternArticol": codExternArticol,
                         "um": wmArticol["DenUM"],
-                        "cant": item["qty"],
+                        "cant": cant,
                         "pret": pret,
                         "simbGest": simbGest
                     })
@@ -3293,9 +3323,14 @@ class WinMentor(object):
             observatii = ", ".join([msg for msg in msgs if msg not in [None, "", "nil"]])
         else:
             simbol_carnet_NIR = "NIR_G"
-            observatii = self.gestiuni[wmGestiune]
+            tip = "Rebut" if gestoData["type"] == "scrap" else "Retur"
+            msgs = [tip, gestoData["details"], self.gestiuni[wmGestiune]]
+            observatii = ", ".join([msg for msg in msgs if msg not in [None, "", "nil"]])
 
-        nrDoc = int(gestoData["branch"][:2]) * 10000000 + gestoData["documentNo"]
+        if self.companyName == "Andalusia":
+            nrDoc = self.nrDocMagazin(gestoData)
+        else:
+            nrDoc = int(gestoData["branch"][:2]) * 10000000 + gestoData["documentNo"]
 
 
         rc = self.importaReglareInventar(
@@ -3312,7 +3347,13 @@ class WinMentor(object):
         if rc:
             self.logger.info("SUCCESS: Adaugare diminuare stoc")
         else:
-            self.logger.error(repr(self.getListaErori()))
+            errors = self.getListaErori()
+            self.logger.error(repr(errors))
+
+            # diminuarile nu se pot cauta in Mentor inainte de trimitere, asa ca un document deja importat
+            # se recunoaste doar dupa eroare: 203;Documentul exista deja in baza de date
+            if errors and errors[0].startswith("203;"):
+                return True
             return False
 
         return True
@@ -3409,6 +3450,10 @@ class WinMentor(object):
 
     @decorators.time_log
     def addWorkOrderFromOperation(self, gestoData):
+        if self.companyName == "Andalusia" and gestoData["type"] == "return":
+            # la Andalusia marfa returnata iese din magazin ca diminuare de stoc
+            return self.addNotaDiminuareStoc(gestoData)
+
         if len(gestoData["items"]) == 0:
             self.logger.info("Nu am nici un produs pe operatie")
             return True
@@ -3434,14 +3479,7 @@ class WinMentor(object):
         if self.companyName == "Panemar morarit si panificatie SRL":
             nrDoc = int(gestoData["branch"][:2]) * 10000000 + gestoData["documentNo"]
         else:
-            nrDoc = int(gestoData["simbolWinMentorReception"]) * 10000000 + gestoData["documentNo"]
-
-            # rebuturile, retururile si avizele unui magazin au numerotari care se suprapun, iar
-            # transferExists compara doar numarul
-            if gestoData["type"] == "scrap":
-                nrDoc += SCRAP_NRDOC_OFFSET
-            elif gestoData["type"] == "deliveryNote":
-                nrDoc += AVIZ_NRDOC_OFFSET
+            nrDoc = self.nrDocMagazin(gestoData)
 
         self.logger.info("nrDoc: {}".format(nrDoc))
 
@@ -3495,8 +3533,6 @@ class WinMentor(object):
             # wmGestiune = "DMR"
             if self.companyName == "Panemar morarit si panificatie SRL":
                 wmGestiune = "DMP"
-            elif self.companyName == "Andalusia":
-                wmGestiune = "PER"
         elif gestoData["type"] == "notaConstatareDiferente":
             wmGestiune = "DepProdFinite"
         elif gestoData["type"] == "deliveryNote":
@@ -3540,7 +3576,7 @@ class WinMentor(object):
             else:
                 codExternArticol = wmArticol["CodExternIntern"]
                 um = wmArticol["DenUM"]
-                if gestoData["type"] in ["return", "scrap", "deliveryNote"]:
+                if gestoData["type"] == "deliveryNote":
                     cheie_pret = "PretReferinta"
                 else:
                     cheie_pret = "PretVanzareFaraTVA"
@@ -3567,7 +3603,7 @@ class WinMentor(object):
             articoleWMDoc.append({
                         "codExternArticol": codExternArticol,
                         "um": um,
-                        "cant": abs(item["qty"]) if gestoData["type"] == "scrap" else item["qty"],
+                        "cant": item["qty"],
                         # "pret": item["listVal"]/item["qty"],
                         "pret": pret,
                         "simbGest": simbGest
