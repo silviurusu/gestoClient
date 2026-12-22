@@ -31,7 +31,7 @@ class FakeDocImpServer:
         return 1
 
     def ReglareInventarValida(self, tip):
-        return 0 if self.erori else 1
+        return 0 if self.erori is not None else 1
 
     def ImportaReglareInventar(self, tip):
         self.reglari.append(tip)
@@ -131,6 +131,20 @@ def test_rebutul_respins_de_mentor_intoarce_False_fara_exceptie(monkeypatch):
 
     assert wm.addNotaDiminuareStoc(operatie()) is False
     assert document(server)["SimbolCarnet"] == "DS_G"
+
+
+def test_rebutul_respins_fara_lista_de_erori_intoarce_False_fara_exceptie(monkeypatch):
+    server = FakeDocImpServer(erori=())
+    wm = andalusia(monkeypatch, server)
+
+    assert wm.addNotaDiminuareStoc(operatie()) is False
+
+
+def test_rebutul_respins_cu_o_eroare_care_doar_contine_203_intoarce_False(monkeypatch):
+    server = FakeDocImpServer(erori=("1203;Alta eroare",))
+    wm = andalusia(monkeypatch, server)
+
+    assert wm.addNotaDiminuareStoc(operatie()) is False
 
 
 def test_rebut_cu_produs_fara_cod_in_mentor_intoarce_False(monkeypatch):

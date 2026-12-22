@@ -46,3 +46,5 @@ Panemar, `notaConstatareDiferente`, avizele (`deliveryNote`) și recepțiile. Re
 - Carnetul `DS_G` există și e legat de gestiunile magazinelor.
 - Fiecare articol are setat contul pentru „Diminuare stoc”. Altfel Mentor dă „Cont debitor necunoscut”, iar diminuarea rămâne marcată.
 - Transferul 35100270 e șters din Mentor. Rebutul 100270 se marchează din nou după instalare.
+- Același rebut trimis de două ori dă eroarea 203 pe `DS_G`. Protecția la dubluri se bazează pe ea; dacă Mentor acceptă numărul a doua oară, diminuarea s-ar dubla la o retrimitere.
+- La Andalusia nu se rulează manual `--exportReturns=1` pe o perioadă cu retururi trimise deja ca transfer: le-ar retrimite ca diminuări, pe alt carnet, deci fără 203. Orarul Andalusia folosește doar `--markedForWinMentorExport`.

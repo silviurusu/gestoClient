@@ -3352,7 +3352,7 @@ class WinMentor(object):
 
             # diminuarile nu se pot cauta in Mentor inainte de trimitere, asa ca un document deja importat
             # se recunoaste doar dupa eroare: 203;Documentul exista deja in baza de date
-            if "203;" in errors[0]:
+            if errors and errors[0].startswith("203;"):
                 return True
             return False
 
