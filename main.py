@@ -1436,12 +1436,8 @@ def getGestoDocumentsMarkedForWinMentorExport(baseURL, branch):
                 add_doc_ret = winmentor.addSale(op)
                 if add_doc_ret == False:
                     is_exported_OK = False
-            elif op["type"] in ["return", "notaConstatareDiferente"]:
+            elif op["type"] in ["return", "notaConstatareDiferente", "deliveryNote"]:
                 is_exported_OK = winmentor.addWorkOrderFromOperation(op)
-            elif op["type"] == "deliveryNote":
-                # doar Andalusia trimite avizele in WinMentor; la celelalte firme raman confirmate ca pana acum
-                if winmentor.companyName == "Andalusia":
-                    is_exported_OK = winmentor.addWorkOrderFromOperation(op)
             elif op["type"] in ["scrap"]:
                 add_doc_ret = winmentor.addNotaDiminuareStoc(op)
                 if add_doc_ret == False:

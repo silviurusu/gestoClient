@@ -770,8 +770,8 @@ def test_tipul_necunoscut_nu_e_confirmat_si_nu_opreste_restul_rularii(gesto, mon
     assert "ceva_nou" in caplog.text
 
 
-def test_avizul_la_alta_firma_nu_se_trimite_si_ramane_confirmat_ca_inainte(gesto, monkeypatch):
-    server = preia_operatiile(gesto, monkeypatch, [aviz(id=11)], firma="Panemar morarit si panificatie SRL")
+def test_avizul_la_alta_firma_se_trimite_in_Mentor_inainte_de_confirmare(gesto, monkeypatch):
+    server = preia_operatiile(gesto, monkeypatch, [aviz(id=11)], firma="SC Alta Firma SRL")
 
-    assert server.documente == []
+    assert len(server.documente) == 1
     assert gesto.puturi == ["/operations/11/exportedWinMentor/"]
