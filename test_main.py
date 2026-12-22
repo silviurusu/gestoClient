@@ -16,6 +16,7 @@ django.setup()
 import main
 import settings
 import util
+from test_winmentor import FakeDocImpServer, andalusia, aviz
 
 OPERATII_MARCATE = "/operations/?&markedForWinMentorExport=1&onlyKeepStockProducts=1"
 RAPOARTE_DE_EXPORTAT = "/report/exportWinMentorData/count/"
@@ -34,6 +35,7 @@ class Gesto:
         # None = Gesto vechi, fara endpoint-ul de numarare (raspunde 404)
         self.numar_rapoarte = None
         self.cereri = []
+        self.puturi = []
 
 
 @pytest.fixture
@@ -63,6 +65,15 @@ def gesto():
                 body = comportament.body
 
             self.send_response(comportament.status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_PUT(self):
+            comportament.puturi.append(self.path)
+            body = b"{}"
+            self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -719,3 +730,48 @@ def test_rularea_cu_raport_gasit_nu_scrie_marcajul_rapoartelor(gesto, monkeypatc
         ruleaza_export_complet(monkeypatch, gesto, ["--markedForWinMentorExport=1", "--exportWinMentorData=1"])
 
     assert settings.NO_REPORTS_TO_EXPORT not in caplog.text
+
+
+def preia_operatiile(gesto, monkeypatch, operatii, server=None, firma="Andalusia"):
+    """Ruleaza preluarea operatiilor marcate cu un WinMentor Andalusia real, cu Mentor simulat."""
+    gesto.body = json.dumps({"range": {"totalRecords": len(operatii)}, "data": operatii}).encode()
+    server = server or FakeDocImpServer()
+    monkeypatch.setattr(main, "tokens", {"Andalusia": "tokenFirma"}, raising=False)
+    monkeypatch.setattr(main, "logger", logging.getLogger("test_main"), raising=False)
+    wm = andalusia(monkeypatch, server)
+    wm.companyName = firma
+    monkeypatch.setattr(main, "winmentor", wm, raising=False)
+
+    main.getGestoDocumentsMarkedForWinMentorExport(gesto.url, "Andalusia")
+
+    return server
+
+
+def test_avizul_trimis_in_Mentor_e_confirmat_in_Gesto(gesto, monkeypatch):
+    server = preia_operatiile(gesto, monkeypatch, [aviz(id=11)])
+
+    assert len(server.documente) == 1
+    assert gesto.puturi == ["/operations/11/exportedWinMentor/"]
+
+
+def test_avizul_respins_de_Mentor_nu_e_confirmat_in_Gesto(gesto, monkeypatch):
+    server = FakeDocImpServer(erori=("118;Cod articol inexistent",))
+
+    preia_operatiile(gesto, monkeypatch, [aviz(id=11)], server)
+
+    assert gesto.puturi == []
+
+
+def test_tipul_necunoscut_nu_e_confirmat_si_nu_opreste_restul_rularii(gesto, monkeypatch, caplog):
+    with caplog.at_level(logging.WARNING, logger="test_main"):
+        preia_operatiile(gesto, monkeypatch, [{"id": 21, "type": "ceva_nou"}, aviz(id=22)])
+
+    assert gesto.puturi == ["/operations/22/exportedWinMentor/"]
+    assert "ceva_nou" in caplog.text
+
+
+def test_avizul_la_alta_firma_se_trimite_in_Mentor_inainte_de_confirmare(gesto, monkeypatch):
+    server = preia_operatiile(gesto, monkeypatch, [aviz(id=11)], firma="SC Alta Firma SRL")
+
+    assert len(server.documente) == 1
+    assert gesto.puturi == ["/operations/11/exportedWinMentor/"]

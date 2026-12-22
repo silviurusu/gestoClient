@@ -1436,12 +1436,16 @@ def getGestoDocumentsMarkedForWinMentorExport(baseURL, branch):
                 add_doc_ret = winmentor.addSale(op)
                 if add_doc_ret == False:
                     is_exported_OK = False
-            elif op["type"] in ["return", "notaConstatareDiferente"]:
+            elif op["type"] in ["return", "notaConstatareDiferente", "deliveryNote"]:
                 is_exported_OK = winmentor.addWorkOrderFromOperation(op)
             elif op["type"] in ["scrap"]:
                 add_doc_ret = winmentor.addNotaDiminuareStoc(op)
                 if add_doc_ret == False:
                     is_exported_OK = False
+            else:
+                # un tip fara ramura nu e trimis, deci nu il confirmam in Gesto
+                logger.warning("Operatia {} de tip {} nu are export in WinMentor, o las marcata".format(op["id"], op["type"]))
+                is_exported_OK = False
 
             if is_exported_OK:
                 url = baseURL + "/operations/{}/exportedWinMentor/".format(op["id"])
