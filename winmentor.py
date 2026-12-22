@@ -22,6 +22,8 @@ import decorators
 
 # Peste numerele retururilor, dar sub 10.000.000 ca nrDoc sa incapa pe 8 cifre cu simbolul magazinului
 SCRAP_NRDOC_OFFSET = 5000000
+# Intre numerele retururilor si ale rebuturilor, ca avizele sa nu se confunde cu ele in transferExists
+AVIZ_NRDOC_OFFSET = 2000000
 
 
 class WinMentor(object):
@@ -3411,6 +3413,13 @@ class WinMentor(object):
             self.logger.info("Nu am nici un produs pe operatie")
             return True
 
+        if gestoData["type"] == "deliveryNote":
+            # Gesto trimite "nil" cand destinatia avizului nu e o locatie
+            simbDest = gestoData.get("destination", {}).get("simbolWinMentorDeliveryNote", "nil")
+            if simbDest in [None, "", "nil"]:
+                self.logger.info("Destinatia avizului nu e o locatie cu simbol WinMentor, nu adaug")
+                return False
+
         # Seteaza luna si anul in WinMentor
         opDate = dt.fromtimestamp(gestoData["documentDate"], datetime.UTC)
 
@@ -3427,10 +3436,12 @@ class WinMentor(object):
         else:
             nrDoc = int(gestoData["simbolWinMentorReception"]) * 10000000 + gestoData["documentNo"]
 
-            # rebuturile si retururile unui magazin au numerotari care se suprapun, iar
+            # rebuturile, retururile si avizele unui magazin au numerotari care se suprapun, iar
             # transferExists compara doar numarul
             if gestoData["type"] == "scrap":
                 nrDoc += SCRAP_NRDOC_OFFSET
+            elif gestoData["type"] == "deliveryNote":
+                nrDoc += AVIZ_NRDOC_OFFSET
 
         self.logger.info("nrDoc: {}".format(nrDoc))
 
@@ -3488,6 +3499,15 @@ class WinMentor(object):
                 wmGestiune = "PER"
         elif gestoData["type"] == "notaConstatareDiferente":
             wmGestiune = "DepProdFinite"
+        elif gestoData["type"] == "deliveryNote":
+            wmGestiune = self.matchGestiune(simbDest, tipGest, gestoData["id"])
+            if wmGestiune is None:
+                self.logger.info("Nu am gasit gestiunea destinatie a avizului")
+                return False
+
+            if wmGestiune == simbGest:
+                self.logger.info("Avizul are aceeasi gestiune sursa si destinatie, nu adaug")
+                return False
         else:
             if self.companyName == "Panemar morarit si panificatie SRL":
                 wmGestiune = self.matchGestiune(gestoData["branch"], tipGest, gestoData["id"])
@@ -3520,7 +3540,7 @@ class WinMentor(object):
             else:
                 codExternArticol = wmArticol["CodExternIntern"]
                 um = wmArticol["DenUM"]
-                if gestoData["type"] in ["return", "scrap"]:
+                if gestoData["type"] in ["return", "scrap", "deliveryNote"]:
                     cheie_pret = "PretReferinta"
                 else:
                     cheie_pret = "PretVanzareFaraTVA"
@@ -3558,7 +3578,7 @@ class WinMentor(object):
 
         if gestoData["type"] in ["return", "scrap"]:
             simbolCarnet = "NTR_G"
-        elif gestoData["type"] == "reception":
+        elif gestoData["type"] in ["reception", "deliveryNote"]:
             simbolCarnet = "NTA_G"
         elif gestoData["type"] == "notaConstatareDiferente":
             simbolCarnet = "NTCD_G"

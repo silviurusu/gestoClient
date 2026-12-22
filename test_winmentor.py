@@ -40,7 +40,7 @@ def andalusia(monkeypatch, server=None, transferuri_existente=()):
     wm.companyName = "Andalusia"
     wm._stat = server or FakeDocImpServer()
     wm.an, wm.luna = ZI.year, ZI.month
-    wm.gestiuni = {"SHOP_CITY": "Shop City", "PER": "Perisabile"}
+    wm.gestiuni = {"SHOP_CITY": "Shop City", "PER": "Perisabile", "IULIUS": "Iulius Mall"}
     wm.products = {
         "P1": {"CodExternIntern": "EXT1", "DenUM": "BUC", "PretReferinta": "4.5", "GestImplicita": "SHOP_CITY"},
         "P2": {"CodExternIntern": "EXT2", "DenUM": "KG", "PretReferinta": "", "GestImplicita": "SHOP_CITY"},
@@ -178,3 +178,125 @@ def test_cantitatea_rebutului_se_trimite_pozitiva(monkeypatch):
     wm.addNotaDiminuareStoc(operatie(items=[item]))
 
     assert document(server)["Item_1"].startswith("EXT1;BUC;3;")
+
+
+def aviz(documentNo=1000011, destinatie="IULIUS", **campuri):
+    """Aviz intre doua magazine: Gesto trimite simbolul WinMentor al magazinului destinatie."""
+    return operatie(
+        tip="deliveryNote",
+        documentNo=documentNo,
+        destination={"type": "company", "name": "Iulius Mall", "simbolWinMentorDeliveryNote": destinatie},
+        **campuri,
+    )
+
+
+NR_AVIZ = 7 * 10000000 + 2000000 + 1000011
+
+
+def test_avizul_pleaca_ca_transfer_NTA_G_din_magazinul_sursa_in_magazinul_destinatie(monkeypatch):
+    server = FakeDocImpServer()
+    wm = andalusia(monkeypatch, server)
+
+    assert wm.addWorkOrderFromOperation(aviz()) is True
+
+    doc = document(server)
+    assert doc["SimbolCarnet"] == "NTA_G"
+    assert doc["GestDest"] == "IULIUS"
+    assert doc["Item_1"].startswith("EXT1;BUC;3;4.5;SHOP_CITY")
+
+
+def test_avizul_are_numarul_deplasat_cu_2_milioane(monkeypatch):
+    server = FakeDocImpServer()
+    wm = andalusia(monkeypatch, server)
+
+    wm.addWorkOrderFromOperation(aviz())
+
+    assert document(server)["NrDoc"] == str(NR_AVIZ)
+
+
+def test_aviz_retur_si_rebut_cu_acelasi_numar_nu_se_ciocnesc(monkeypatch):
+    server = FakeDocImpServer()
+    wm = andalusia(monkeypatch, server)
+
+    wm.addWorkOrderFromOperation(aviz(documentNo=101703))
+    wm.addWorkOrderFromOperation(operatie(tip="return", documentNo=101703))
+    wm.addNotaDiminuareStoc(operatie(tip="scrap", documentNo=101703))
+
+    numere = [dict(l.split("=", 1) for l in doc if "=" in l)["NrDoc"] for doc in server.documente]
+    assert len(set(numere)) == 3
+
+
+def test_avizul_deja_in_mentor_nu_se_mai_trimite_si_e_dat_ca_exportat(monkeypatch):
+    server = FakeDocImpServer()
+    wm = andalusia(monkeypatch, server, transferuri_existente=[NR_AVIZ])
+
+    assert wm.addWorkOrderFromOperation(aviz()) is True
+
+    assert server.documente == []
+
+
+def test_avizul_respins_cu_203_e_dat_ca_exportat(monkeypatch):
+    server = FakeDocImpServer(erori=("203;Documentul exista deja in baza de date",))
+    wm = andalusia(monkeypatch, server)
+
+    assert wm.addWorkOrderFromOperation(aviz()) is True
+
+
+def test_avizul_respins_de_mentor_intoarce_False_fara_exceptie(monkeypatch):
+    server = FakeDocImpServer(erori=("118;Cod articol inexistent",))
+    wm = andalusia(monkeypatch, server)
+
+    assert wm.addWorkOrderFromOperation(aviz()) is False
+
+
+def test_aviz_spre_o_firma_care_nu_e_locatie_intoarce_False_fara_mail(monkeypatch):
+    server = FakeDocImpServer()
+    wm = andalusia(monkeypatch, server)
+    mailuri = []
+    monkeypatch.setattr(winmentor.util, "send_email", lambda *args, **kwargs: mailuri.append(args))
+
+    assert wm.addWorkOrderFromOperation(aviz(destinatie="nil")) is False
+
+    assert server.documente == []
+    assert mailuri == []
+
+
+def test_aviz_fara_destinatie_in_JSON_intoarce_False(monkeypatch):
+    server = FakeDocImpServer()
+    wm = andalusia(monkeypatch, server)
+
+    assert wm.addWorkOrderFromOperation(operatie(tip="deliveryNote")) is False
+    assert server.documente == []
+
+
+def test_aviz_spre_gestiune_negasita_in_mentor_intoarce_False(monkeypatch):
+    server = FakeDocImpServer()
+    wm = andalusia(monkeypatch, server)
+
+    assert wm.addWorkOrderFromOperation(aviz(destinatie="NECUNOSCUT")) is False
+    assert server.documente == []
+
+
+def test_aviz_catre_acelasi_magazin_intoarce_False(monkeypatch):
+    server = FakeDocImpServer()
+    wm = andalusia(monkeypatch, server)
+
+    assert wm.addWorkOrderFromOperation(aviz(destinatie="SHOP_CITY")) is False
+    assert server.documente == []
+
+
+def test_avizul_fara_produse_nu_trimite_nimic(monkeypatch):
+    server = FakeDocImpServer()
+    wm = andalusia(monkeypatch, server)
+
+    assert wm.addWorkOrderFromOperation(aviz(items=[])) is True
+    assert server.documente == []
+
+
+def test_aviz_cu_produs_fara_cod_in_mentor_intoarce_False(monkeypatch):
+    server = FakeDocImpServer()
+    wm = andalusia(monkeypatch, server)
+    monkeypatch.setattr(wm, "productsAreOK", lambda *args, **kwargs: False)
+
+    assert wm.addWorkOrderFromOperation(aviz()) is False
+    assert server.documente == []
