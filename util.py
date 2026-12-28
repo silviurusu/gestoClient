@@ -34,7 +34,15 @@ APP_DIR = os.path.dirname(os.path.abspath(__file__))
 # se produc inainte ca requestul sa plece de pe masina, deci raman idempotente
 # inclusiv pentru POST. Erorile de read (read=0) nu se reincearca.
 CONNECT_RETRIES = 3
-CONNECT_BACKOFF = 1.5
+
+# La 429, nginx-ul de la Gesto refuza cererea inainte sa ajunga in aplicatie, deci o putem
+# retrimite fara sa dublam o operatie, inclusiv pentru POST. Limita se elibereaza cu ~1,4 cereri
+# pe secunda. Celelalte statusuri (5xx) nu se reincearca: operatia poate fi deja inregistrata.
+RATE_LIMIT_STATUS = 429
+RATE_LIMIT_RETRIES = 5
+
+# pauza dintre incercari, la connect si la 429: 0, 3, 6, 12, 24 de secunde
+RETRY_BACKOFF = 1.5
 
 # Varianta clientului: Enterprise e ramura master, BDE e WinMentorClassic
 CLIENT_VARIANT = "Enterprise"
@@ -61,8 +69,14 @@ _retrying_adapter = HTTPAdapter(max_retries=Retry(
     total=None,
     connect=CONNECT_RETRIES,
     read=0,
-    status=0,
-    backoff_factor=CONNECT_BACKOFF,
+    status=RATE_LIMIT_RETRIES,
+    status_forcelist=[RATE_LIMIT_STATUS],
+    allowed_methods=None,
+    backoff_factor=RETRY_BACKOFF,
+    # dupa ultima incercare raspunsul 429 ajunge la apelant, ca pana acum
+    raise_on_status=False,
+    # pauzele le stabilim noi: un Retry-After mare ar tine rularea blocata
+    respect_retry_after_header=False,
 ))
 SESSION.mount("https://", _retrying_adapter)
 SESSION.mount("http://", _retrying_adapter)
