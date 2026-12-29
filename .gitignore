@@ -11,3 +11,5 @@
 /wmclient.py
 .vscode/launch.json
 .history/*
+
+.vscode/

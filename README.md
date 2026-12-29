@@ -59,6 +59,12 @@ nssm start GestoScheduler
 hiva HKCU si alt profil decat contul sub care e inregistrat COM-ul WinMentor si sub care
 e instalat Python. Acelasi cont ca task-urile din task_schedule/.
 
+Daca contul nu e administrator, mai trebuie dat si dreptul DCOM de lansare pentru
+DocImpServer. Implicit il au doar Administrators, INTERACTIVE si SYSTEM, iar un serviciu nu
+are INTERACTIVE, deci `Dispatch()` pica cu `Access is denied`. Vezi
+`task_schedule/register_docimpserver_dcom.ps1` (exemplu de folosire in
+`task_schedule/La Nadiniere/README.md`).
+
 `pip install` se face cu **acelasi** interpretor ca cel din `[scheduler] python`, altfel
 scheduler-ul porneste dar lanseaza main.py cu alt Python.
 

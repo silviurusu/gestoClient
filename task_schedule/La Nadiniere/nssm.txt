@@ -1,6 +1,12 @@
 Serviciul GestoScheduler pe serverul La Nadiniere (mentorserver).
 
-Instalare, din cmd ridicat, in c:\Vectron\gestoClient:
+Instalare automata (serviciu + watchdog), din PowerShell ridicat:
+
+    powershell -ExecutionPolicy Bypass -File "c:\Vectron\gestoClient\task_schedule\install_scheduler.ps1" -Account "mentorserver\mentor2" -Python "C:\Users\mentor2\AppData\Local\Programs\Python\Python314\python.exe" -TaskXml "c:\Vectron\gestoClient\task_schedule\La Nadiniere\WinMentor_verify_running.xml"
+
+nssm.exe sta in C:\nssm (instalat cu winget install NSSM.NSSM; nssm.cc da des 503).
+
+Instalare manuala, din cmd ridicat, in c:\Vectron\gestoClient:
 
     C:\Users\mentor2\AppData\Local\Programs\Python\Python314\python.exe -m pip install apscheduler
 
