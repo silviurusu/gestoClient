@@ -561,7 +561,11 @@ def getGestoDocumentsMarkedForWinMentorExport(baseURL, branches):
                     is_exported_OK = winmentor.addWorkOrderFromOperation(op)
                 elif op["type"] in ["scrap"]:
                     try:
-                        is_exported_OK = winmentor.addBonConsumFromScrap(op)
+                        if winmentor.companyName == "SC Pan Partener Spedition Arg SRL":
+                            # la ei rebutul ramane diminuare de stoc, nu bon de consum
+                            is_exported_OK = winmentor.addNotaModificareStoc(op)
+                        else:
+                            is_exported_OK = winmentor.addBonConsumFromScrap(op)
                     except LunaInchisa as e:
                         # ramane marcat; reincercam la urmatorul run
                         anuntaLunaInchisa(e)

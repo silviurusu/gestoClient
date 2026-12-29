@@ -2486,9 +2486,7 @@ class WinMentor(object):
         # report_data, deci gestiunea vine din simbolWinMentorDeliveryNote al locatiei, ca la
         # addTransferDinAviz - nu din branch_winMentorCode, care exista doar in report_data
 
-        if self.companyName == "SC Pan Partener Spedition Arg SRL":
-            simbGest = f"MAG_{gestoData['simbolWinMentorDeliveryNote']}"
-        elif self.companyName == 'S.C. Kattana Black SRL':
+        if self.companyName == 'S.C. Kattana Black SRL':
             simbGest = 'ARIES'
         elif self.companyName == 'SC La Nadiniere SRL':
             simbGest = gestoData['simbolWinMentorDeliveryNote']
