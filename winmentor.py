@@ -212,6 +212,8 @@ class WinMentor(object):
         self.missingDefaultGest = {}
         self.productsMissingWMCodes =[]
         self.missingWMCodes = {}
+        self.coduriDublate = {}
+        self.coduriDublateExportate = {}
         self.allowMissingDefaultGest = util.getCfgVal("products", "allowMissingDefaultGest")
 
 
@@ -367,7 +369,7 @@ class WinMentor(object):
                 ret = False
 
             elif self.companyName not in ["SC Pan Partener Spedition Arg SRL", 'S.C. Kattana Black SRL'] \
-                    and self.getProduct(item["winMentorCode"])["GestImplicita"] == "" \
+                    and self.getProducts()[item["winMentorCode"]]["GestImplicita"] == "" \
                     and item["winMentorCode"] not in self.allowMissingDefaultGest:
                 ret = False
                 if item["code"] not in self.missingDefaultGest:
@@ -524,6 +526,7 @@ class WinMentor(object):
             self.logger.info("coduri externe duplicate: {}".format(sorted(self.duplicateProducts)))
 
         self.products = ret
+        self.coduriDublate = util.coduri_dublate(products)
         # self.logger.info(f"products: {products}")
 
 
@@ -535,8 +538,15 @@ class WinMentor(object):
 
 
     def getProduct(self, id):
+        """Articolul cu codul dat, pentru un document care se exporta.
+
+        Un cod pus pe mai multe articole e retinut pentru sendCoduriDublateMail; cine doar
+        consulta nomenclatorul foloseste getProducts()."""
         if self.products is None:
             self.getNomenclatorArticole()
+
+        if id in self.coduriDublate:
+            self.coduriDublateExportate[id] = self.coduriDublate[id]
 
         return self.products[id]
 
@@ -1012,6 +1022,20 @@ class WinMentor(object):
 
             # verify_text=False: lista produselor se schimba intre rulari, dar mailul e o data pe zi
             util.report_problem(subject, html_part, hours=24, verify_text=False, emails=util.getCfgVal("client", "notificationEmails"))
+
+
+    def sendCoduriDublateMail(self):
+        """Cate o problema pentru fiecare cod dublat folosit in documentele exportate."""
+        for cod, articole in self.coduriDublateExportate.items():
+            subject = f"Codul {cod} este pe mai multe articole in WinMentor la {self.companyName}"
+            body = "\n".join(
+                [f"Codul {cod} apare in documentele exportate, dar in WinMentor este pus pe {len(articole)} articole:"]
+                + [f'- {articol["Denumire"]} ({articol["DenUM"]})' for articol in articole]
+                + ["Documentul poate fi refuzat sau poate intra pe articolul gresit. "
+                   "Lasati codul doar pe articolul corect."]
+            )
+
+            util.report_problem(subject, body, hours=24, emails=util.getCfgVal("client", "notificationEmails"))
 
 
     def sendPartnersMail(self):
@@ -2530,6 +2554,33 @@ class WinMentor(object):
         return rc
 
 
+    # N din Item_N al liniilor de monetar agregate pe TVA
+    NUMAR_LINIE_AGREGATA = {"G_PROD_9": 1, "G_MARF_9": 2, "G_MARF_19": 3, "G_PROD_19": 4}
+
+
+    def descrieErorileMonetarului(self, errors, gestoData, opDate, articoleWMDoc):
+        """Cate o linie pentru fiecare eroare WinMentor, cu POS-ul, ziua si articolul din Item_N.
+
+        Item_N e al N-lea articol trimis de importaMonetare, iar la liniile agregate pe TVA
+        cel cu numarul dat de NUMAR_LINIE_AGREGATA."""
+        articole = {}
+        for idx, item in enumerate(articoleWMDoc, start=1):
+            if "code" in item:
+                articole[idx] = f'{item["code"]} {item.get("name", "")}'
+            else:
+                cod = item["codExternArticol"]
+                articole[self.NUMAR_LINIE_AGREGATA.get(cod[:cod.rfind("_")])] = cod
+
+        linii = []
+        for error in errors:
+            match = re.search(r";Item_(\d+)(;|$)", error)
+            articol = articole.get(int(match.group(1))) if match else None
+            context = [gestoData["pos_name"], f"{opDate:%d.%m.%Y}"] + ([articol] if articol else [])
+            linii.append(f'{", ".join(context)}: {error}')
+
+        return linii
+
+
     def importaMonetare(self, **kwargs):
         '''
         @param items: array produse; fiecare produs e un dict cu urmatoarele posibile chei:
@@ -2642,11 +2693,7 @@ class WinMentor(object):
                     txtWMDoc += f"Item_{idx}_TipContabil={item["tip_contabil"]}\n"
 
         else:
-            prodIdx = {}
-            prodIdx["G_PROD_9"] = 1
-            prodIdx["G_MARF_9"] = 2
-            prodIdx["G_MARF_19"] = 3
-            prodIdx["G_PROD_19"] = 4
+            prodIdx = self.NUMAR_LINIE_AGREGATA
 
             for item in items:
                 txtProd = self._dictToColonList(keys, item)
@@ -2789,7 +2836,9 @@ class WinMentor(object):
 
 
     @decorators.time_log
-    def addMonetare(self, gestoData):
+    def addMonetare(self, gestoData, erori):
+        """@param erori: aici se adauga cate o linie pentru fiecare eroare cu care WinMentor refuza
+        monetarul; apelantul le raporteaza pe toate intr-un singur mail."""
         start = datetime.datetime.now()
 
         self.logger.debug("\n%s",
@@ -2945,9 +2994,8 @@ class WinMentor(object):
                 self.logger.info("SUCCESS: Adaugare monetar")
                 ret = True
             else:
-                subject = f'Eroare export monetar {gestoData["branch"]}'
-
-                util.report_problem(subject, repr(self.getListaErori()), hours=2)
+                errors = self.getListaErori() or ["WinMentor a refuzat monetarul fara sa spuna de ce"]
+                erori.extend(self.descrieErorileMonetarului(errors, gestoData, opDate, articoleWMDoc))
 
                 ret = False
 

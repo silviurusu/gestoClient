@@ -79,15 +79,32 @@ def generateWorkOrders(baseURL, branch, date):
 
 
 
+def adaugaMonetare(monetare):
+    """Monetarele unei gestiuni, cate unul pe POS; refuzurile WinMentor ajung intr-un singur mail.
+
+    True daca au intrat toate."""
+    erori = []
+    try:
+        results = [winmentor.addMonetare(monetar, erori) for monetar in monetare]
+    finally:
+        # si cand un monetar urmator crapa, erorile celor dinainte trebuie sa ajunga la om
+        if erori:
+            # sortate: Gesto dedubleaza si pe corp
+            zi = datetime.datetime.fromtimestamp(monetare[0]["dateBegin"])
+            subject = f'Eroare export monetar {monetare[0]["branch"]} din {zi:%d.%m.%Y} la {winmentor.companyName}'
+            util.report_problem(subject, "\n".join(sorted(erori)), hours=2)
+
+    return all(results)
+
+
 @decorators.time_log
-def generateMonetare(baseURL, branch, date):
+def generateMonetare(baseURL, branch, date, verify=False):
     company = winmentor.companyName
     logger.info("Generate monetare for {}, {}".format(branch, tokens[branch]))
 
     url = baseURL + "/products/summary/?"
     url += "type=sale"
 
-    verify=False # only for workOrders
     if verify:
         url += "&verify=1"
 
@@ -127,11 +144,10 @@ def generateMonetare(baseURL, branch, date):
         # email is sent from Gesto if there is any problem
         if isinstance(retJSON, dict):
             if not verify or retJSON["verify"] == "success":
-                winmentor.addMonetare(retJSON)
+                adaugaMonetare([retJSON])
         elif isinstance(retJSON, list):
-            for monetar in retJSON:
-                if not verify or retJSON["verify"] == "success":
-                    winmentor.addMonetare(monetar)
+            adaugaMonetare([monetar for monetar in retJSON
+                            if not verify or monetar["verify"] == "success"])
 
 
 @decorators.time_log
@@ -612,10 +628,9 @@ def getExportWinMentorData(branches):
                     if isinstance(retJSON["report_data"], list):
                         # doar monetarele pot veni ca lista, cate unul pe POS;
                         # le adaug pe toate si raportul e reusit doar daca toate au reusit
-                        results = [winmentor.addMonetare(rd) for rd in retJSON["report_data"]]
-                        ret = all(results)
+                        ret = adaugaMonetare(retJSON["report_data"])
                     elif retJSON["report_data"]["data"] == "monetare":
-                        ret = winmentor.addMonetare(retJSON["report_data"])
+                        ret = adaugaMonetare([retJSON["report_data"]])
                     elif retJSON["report_data"]["data"] == "intrari_din_productie":
                         report_data = retJSON["report_data"]
 
@@ -949,6 +964,7 @@ def main():
             winmentor.sendNewProductsMail()
             winmentor.sendPartnersMail()
             winmentor.sendIncorrectWinMentorProductsMail()
+            winmentor.sendCoduriDublateMail()
 
         return settings.EXIT_OK
 

@@ -16,6 +16,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util import Retry
 import decorators
 import os
+import subprocess
 
 
 logger = logging.getLogger(__name__)
@@ -33,7 +34,27 @@ APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONNECT_RETRIES = 3
 CONNECT_BACKOFF = 1.5
 
+# Varianta clientului: Enterprise e ramura master, BDE e WinMentorClassic
+CLIENT_VARIANT = "BDE"
+
+
+def client_version():
+    """Commitul din care ruleaza clientul (cu -dirty la modificari locale), ca sa-l vedem in nginx."""
+    try:
+        return subprocess.check_output(
+            ["git", "describe", "--always", "--dirty"],
+            cwd=APP_DIR,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+        ).decode().strip()
+    except (OSError, subprocess.SubprocessError):
+        return "necunoscuta"
+
+
+CLIENT_VERSION = client_version()
+
 SESSION = requests.Session()
+SESSION.headers["User-Agent"] = "gestoClient-{}/{}".format(CLIENT_VARIANT, CLIENT_VERSION)
 _retrying_adapter = HTTPAdapter(max_retries=Retry(
     total=None,
     connect=CONNECT_RETRIES,
@@ -594,10 +615,28 @@ def report_problem(subject, body, hours, emails=None, verify_text=True):
     logger.info("{}\n{}".format(meta, body))
 
     baseURL = getCfgVal("gesto", "url")
-    r = SESSION.post(baseURL + "/api/gestoProblems/", json=ngp_body)
+    token = getCfgVal("winmentor", "companyToken")
+
+    r = SESSION.post(baseURL + "/api/gestoProblems/", json=ngp_body, headers={'GESTOTOKEN': token})
     logger.info("{} - {}".format(r.status_code, r.text))
 
+    # un token respins nu trebuie sa opreasca exportul: raspunsul 422 nici nu are cheia `ngp`
+    if r.status_code != 200:
+        logger.error("Gesto a respins problema \"{}\": {} - {}".format(subject, r.status_code, r.text))
+        return False
+
     return r.json()["ngp"]
+
+
+def coduri_dublate(products):
+    """{cod: [articole]} pentru codurile puse pe mai multe articole din nomenclatorul WinMentor.
+
+    Articolele fara cod nu conteaza: nu se pot exporta."""
+    articole = {}
+    for product in products:
+        articole.setdefault(product["CodExternIntern"], []).append(product)
+
+    return {cod: lista for cod, lista in articole.items() if cod and len(lista) > 1}
 
 
 def wmi_creation_datetime(raw):
