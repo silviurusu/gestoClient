@@ -3,7 +3,7 @@ import os
 import sys, getopt
 import datetime
 import util
-from winmentor import WinMentor, LunaInchisa
+from winmentor import WinMentor, LunaInchisa, GestiuneLipsa
 from datetime import timedelta
 import logging.config
 from configparser import ConfigParser, NoOptionError
@@ -22,6 +22,13 @@ def anuntaLunaInchisa(e):
     subject = f"Luna {e.luna} inchisa in WinMentor la {e.companyName}"
     if util.report_problem(subject, str(e), hours=24):
         send_email(subject, str(e), toEmails=util.getCfgVal("client", "notificationEmails"), location=False)
+
+
+def anuntaGestiuneLipsa(e):
+    """Mail o data pe zi; documentul ramane de transmis pana apare gestiunea in WinMentor."""
+    logger.info(e)
+    if util.report_problem(e.subject, e.body, hours=24, verify_text=False):
+        send_email(e.subject, e.body)
 
 
 @decorators.time_log
@@ -67,6 +74,8 @@ def generateWorkOrders(baseURL, branch, date):
                 winmentor.addWorkOrders(retJSON)
             except LunaInchisa as e:
                 anuntaLunaInchisa(e)
+            except GestiuneLipsa as e:
+                anuntaGestiuneLipsa(e)
 
 
 
@@ -489,7 +498,9 @@ def getGestoDocumentsMarkedForWinMentorExport(baseURL, branches):
 
             logger.debug("{}, {}, {}".format(ctr, totalRecords, op["id"]))
 
-            if op["simbolWinMentorReception"] in [None, "nil",]:
+            # la avize gestiunea de intrare e a destinatiei, nu a locatiei care trimite
+            if op["type"] != "deliveryNote" \
+            and op["simbolWinMentorReception"] in [None, "nil",]:
                 txtMail = f'Locatia {op["branch"]} nu are setat campul simbolWinMentorReception'
 
                 send_email(
@@ -505,53 +516,73 @@ def getGestoDocumentsMarkedForWinMentorExport(baseURL, branches):
 
             # winmentor.setLunaLucru(opDate.year, opDate.month)
 
-            if op["type"] == "reception":
-                # Get partener from gesto
-                logger.info(f'{op["source"]}')
-                gestoPartener = util.fixupCUI(op["source"]["code"])
-                if gestoPartener == '':
-                    gestoPartener = util.fixupCUI(op["source"]["ro"])
+            try:
+                if op["type"] == "reception":
+                    # Get partener from gesto
+                    logger.info(f'{op["source"]}')
+                    gestoPartener = util.fixupCUI(op["source"]["code"])
+                    if gestoPartener == '':
+                        gestoPartener = util.fixupCUI(op["source"]["ro"])
 
-                logger.info("gestoPartener = {}".format(gestoPartener))
+                    logger.info("gestoPartener = {}".format(gestoPartener))
 
-                # op["items"] = op["items"]
-                if int(gestoPartener) > 1500 \
-                or int(gestoPartener) < 0:
-                    is_exported_OK = winmentor.addReception(op)
-                else:
+                    # op["items"] = op["items"]
+                    if int(gestoPartener) > 1500 \
+                    or int(gestoPartener) < 0:
+                        is_exported_OK = winmentor.addReception(op)
+                    else:
+                        is_exported_OK = winmentor.addWorkOrderFromOperation(op)
+                elif op["type"] == "deliveryNote":
+                    try:
+                        is_exported_OK = winmentor.addTransferDinAviz(op)
+                    except LunaInchisa as e:
+                        # ramane marcat; reincercam la urmatorul run
+                        anuntaLunaInchisa(e)
+                elif op["type"] == "supplyOrder":
+                    if not op["products_missing_category"]:
+                        is_exported_OK = winmentor.addSupplyOrder(op)
+                elif op["type"] in ["return", "notaConstatareDiferente"]:
                     is_exported_OK = winmentor.addWorkOrderFromOperation(op)
-            elif op["type"] == "supplyOrder":
-                if not op["products_missing_category"]:
-                    is_exported_OK = winmentor.addSupplyOrder(op)
-            elif op["type"] in ["return", "notaConstatareDiferente"]:
-                is_exported_OK = winmentor.addWorkOrderFromOperation(op)
-            elif op["type"] in ["scrap"]:
-                is_exported_OK = winmentor.addNotaModificareStoc(op)
-            elif op["type"] in ["productPriceChange",]:
-                is_exported_OK = winmentor.addModificarePret(op)
-            elif op["type"] == "NotaReglareStoc":
-                items_qty_plus = []
-                items_qty_minus = []
-                for item in op["items"]:
-                    if item["qty"] > 0:
-                        items_qty_plus.append(item)
-                    elif item["qty"] < 0:
-                        items_qty_minus.append(item)
+                elif op["type"] in ["scrap"]:
+                    try:
+                        is_exported_OK = winmentor.addBonConsumFromScrap(op)
+                    except LunaInchisa as e:
+                        # ramane marcat; reincercam la urmatorul run
+                        anuntaLunaInchisa(e)
+                elif op["type"] in ["productPriceChange",]:
+                    is_exported_OK = winmentor.addModificarePret(op)
+                elif op["type"] == "NotaReglareStoc":
+                    items_qty_plus = []
+                    items_qty_minus = []
+                    for item in op["items"]:
+                        if item["qty"] > 0:
+                            items_qty_plus.append(item)
+                        elif item["qty"] < 0:
+                            items_qty_minus.append(item)
 
-                op["items"] = items_qty_minus
-                is_exported_OK_diminuare = winmentor.addNotaModificareStoc(op)
-                op["items"] = items_qty_plus
-                is_exported_OK_marire = winmentor.addNotaModificareStoc(op, "Marire")
+                    try:
+                        op["items"] = items_qty_minus
+                        is_exported_OK_diminuare = winmentor.addNotaModificareStoc(op)
+                        op["items"] = items_qty_plus
+                        is_exported_OK_marire = winmentor.addNotaModificareStoc(op, "Marire")
 
-                if all([is_exported_OK_diminuare, is_exported_OK_marire]):
-                    is_exported_OK = True
-            else:
-                logger.info(f'!!! {op["type"]} - nu se exporta !!!')
+                        if all([is_exported_OK_diminuare, is_exported_OK_marire]):
+                            is_exported_OK = True
+                    except LunaInchisa as e:
+                        # ramane marcat; reincercam la urmatorul run
+                        anuntaLunaInchisa(e)
+                else:
+                    logger.info(f'!!! {op["type"]} - nu se exporta !!!')
+            except GestiuneLipsa as e:
+                # ramane marcat; ceilalte documente merg mai departe
+                anuntaGestiuneLipsa(e)
+                continue
+
 
             if is_exported_OK:
                 url = baseURL + "/operations/{}/exportedWinMentor/".format(op["id"])
                 r = util.SESSION.put(url, headers={'GESTOTOKEN': token})
-                logger.info(r)
+                logger.info("%s %s", r, r.text)
 
             # if ctr==1:
             #     1/0
@@ -615,6 +646,9 @@ def getExportWinMentorData(branches):
                     # nu marcam raportul, ramane de transmis; reincercam la urmatorul run
                     anuntaLunaInchisa(e)
                     break
+                except GestiuneLipsa as e:
+                    anuntaGestiuneLipsa(e)
+                    break
 
                 logger.info("ret: {}".format(ret))
 
@@ -652,6 +686,9 @@ def main():
     try:
         logger = None
         winmentor = None
+        # firma din bucla, pentru subiectul alertei: daca pica WinMentor(...), winmentor e
+        # inca None sau, mai rau, tine firma anterioara
+        company = None
 
         # Set DJANGO for email support
         os.environ.setdefault("DJANGO_SETTINGS_MODULE", "settings")
@@ -807,8 +844,8 @@ def main():
 
             # numele firmei intra in subiect: toate serverele scriu pe acelasi canal ntfy,
             # iar Gesto grupeaza problemele dupa el, deci trebuie sa ramana constant
-            company = util.get_companies()[0]["companyName"]
-            subject = f"{settings.DOC_IMP_SERVER_RUNNING} - {company}"
+            company_name = util.get_companies()[0]["companyName"]
+            subject = f"{settings.DOC_IMP_SERVER_RUNNING} - {company_name}"
             body = util.doc_imp_server_status(started_at, now)
 
             # durata din corp se schimba la fiecare rulare, iar exportul ruleaza din 5 in 5
@@ -927,8 +964,8 @@ def main():
             if logger is not None:
                 logger.exception(exp_repr)
         else:
-            company = winmentor.companyName if winmentor is not None else "firma necunoscuta"
-            msg = f"Exceptie la {company}"
+            company_name = company["companyName"] if company is not None else "firma necunoscuta"
+            msg = f"Exceptie la {company_name}"
 
             if util.report_problem(msg, exp_repr, hours=1):
                 send_email(msg, exp_repr)

@@ -24,6 +24,15 @@ from pywintypes import com_error
 import settings
 
 
+class GestiuneLipsa(Exception):
+    """Gestiunea ceruta nu exista in WinMentor; documentul ramane de transmis."""
+
+    def __init__(self, subject, body):
+        self.subject = subject
+        self.body = body
+        super().__init__(subject)
+
+
 class LunaInchisa(Exception):
     """WinMentor nu accepta documente in luna ceruta; documentul ramane de transmis."""
 
@@ -31,6 +40,10 @@ class LunaInchisa(Exception):
         self.companyName = companyName
         self.luna = f"{opDate:%m.%Y}"
         super().__init__(f"Luna {self.luna} este inchisa in WinMentor la {companyName}, documentele raman de transmis pana la deschiderea lunii")
+
+
+class GestiuneNeconfigurata(Exception):
+    """Firma nu are gestiune configurata pentru tipul de document; raportul ramane de transmis."""
 
 
 class WinMentor(object):
@@ -44,6 +57,7 @@ class WinMentor(object):
     multiplePartenerIDsForEmail = []
     parteneri = None
     products = None
+    duplicateProducts = {}
     gestiuni = None
     intrari = {}
     transfers = {}
@@ -349,6 +363,9 @@ class WinMentor(object):
                             "details": details
                         }
 
+            elif self.productHasAmbiguousUM(item["winMentorCode"]):
+                ret = False
+
             elif self.companyName not in ["SC Pan Partener Spedition Arg SRL", 'S.C. Kattana Black SRL'] \
                     and self.getProduct(item["winMentorCode"])["GestImplicita"] == "" \
                     and item["winMentorCode"] not in self.allowMissingDefaultGest:
@@ -360,6 +377,28 @@ class WinMentor(object):
         self.logger.info("ret: {}".format(ret))
 
         return ret
+
+
+    def productHasAmbiguousUM(self, code):
+        """True daca mai multe articole din WinMentor au codul extern `code`, cu UM-uri diferite.
+
+        WinMentor respinge atunci documentul cu 303 (alta unitate de masura decat cele din
+        nomenclator), deci nu are rost sa-l trimitem; raportul ramane de transmis pana se
+        corecteaza nomenclatorul. Cu acelasi UM documentul trece, asa ca nu il oprim."""
+        articole = self.duplicateProducts.get(code)
+        if articole is None or len({p.get("DenUM") for p in articole}) == 1:
+            return False
+
+        subject = f"Codul extern {code} este pe mai multe articole in WinMentor la {self.companyName}"
+        lista = "\n".join(f"    {p.get('Denumire')} [{p.get('DenUM')}]" for p in articole)
+        msg = (f"Articolele cu codul extern {code}:\n{lista}\n\n"
+               "Au unitati de masura diferite, deci WinMentor respinge documentele cu acest cod. "
+               "Documentele raman de transmis pana cand codul ramane pe un singur articol.")
+        self.logger.info(f"{subject}\n{msg}")
+        if util.report_problem(subject, msg, hours=24):
+            send_email(subject, msg, location=False)
+
+        return True
 
 
     def getListaParteneri(self):
@@ -474,6 +513,15 @@ class WinMentor(object):
 
         ret = { p["CodExternIntern"] : p for p in products }
         self.logger.debug("products count: {}".format(len(ret)))
+
+        # un cod extern pe mai multe articole: noi pastram ultimul articol, WinMentor il
+        # rezolva la altul, deci UM-ul trimis poate sa nu fie al articolului ales de el
+        byCode = {}
+        for p in products:
+            byCode.setdefault(p["CodExternIntern"], []).append(p)
+        self.duplicateProducts = {code: ps for code, ps in byCode.items() if code != "" and len(ps) > 1}
+        if self.duplicateProducts:
+            self.logger.info("coduri externe duplicate: {}".format(sorted(self.duplicateProducts)))
 
         self.products = ret
         # self.logger.info(f"products: {products}")
@@ -951,11 +999,9 @@ class WinMentor(object):
         or len(self.missingWMCodes) \
         or len(self.productsMissingWMCodes):
             template = loader.get_template("mail/admin/incorrectWinMentorProducts.html")
-            subject = "{} produse cu probleme in WinMentor".format(len(self.missingCodes)
-                                                                     + len(self.missingDefaultGest)
-                                                                     + len(self.productsMissingWMCodes)
-                                                                     + len(self.missingWMCodes)
-                                                                     )
+            # subiect fix, fara numarul de produse: Gesto dedubleaza pe subiect, iar un numar
+            # care se schimba ar face fiecare raportare noua
+            subject = "Produse cu probleme in WinMentor"
             html_part = template.render({
                 "subject": subject,
                 "missingCodes": self.missingCodes,
@@ -964,7 +1010,8 @@ class WinMentor(object):
                 "missingWMCodes": self.missingWMCodes,
             })
 
-            util.report_problem(subject, html_part, hours=2, emails=util.getCfgVal("client", "notificationEmails"))
+            # verify_text=False: lista produselor se schimba intre rulari, dar mailul e o data pe zi
+            util.report_problem(subject, html_part, hours=24, verify_text=False, emails=util.getCfgVal("client", "notificationEmails"))
 
 
     def sendPartnersMail(self):
@@ -1035,12 +1082,10 @@ class WinMentor(object):
             txtMail = "Gestiunile din WinMentor:\n"
             txtMail += repr(self.gestiuni)
 
-            send_email(
-                    subject = "WinMentor - nu am gasit gestiunea >{}< - >{}<".format(simbolGestiuneSearch, name),
-                    msg = txtMail
+            raise GestiuneLipsa(
+                    "WinMentor - nu am gasit gestiunea >{}< - >{}<".format(simbolGestiuneSearch, name),
+                    txtMail
                     )
-
-            1/0
 
         self.logger.info("ret: {}".format(ret))
 
@@ -1335,7 +1380,7 @@ class WinMentor(object):
                     simbGest = f'MAG_{gestoData["source"]["simbolWinMentorDeliveryNote"]}'
         else:
 
-            simbGest = self.matchGestiune(f"MAG_{gestoData['simbolWinMentorDeliveryNote']}")
+            simbGest = self.matchGestiune(gestoData['simbolWinMentorDeliveryNote'])
 
         if simbGest is None:
             self.logger.info("Nu am gasit gestiunea")
@@ -1469,6 +1514,92 @@ class WinMentor(object):
 
         if rc:
             self.logger.info("SUCCESS: Adaugare transfer")
+        else:
+            errors = self.getListaErori()
+            self.logger.error(errors)
+
+            if "203;Documentul exista deja in baza de date" in errors[0]:
+                return True
+            else:
+                return False
+
+        return True
+
+
+    @decorators.time_log
+    def addTransferDinAviz(self, gestoData):
+        """Avizul din Gesto catre o locatie proprie devine transfer intre gestiunile firmei.
+
+        @return True daca transferul e in WinMentor (adaugat acum sau deja existent)
+        """
+        if len(gestoData["items"]) == 0:
+            self.logger.info("Nu am nici un produs pe aviz")
+            return True
+
+        opDate = datetime.datetime.fromtimestamp(gestoData["documentDate"], datetime.UTC)
+        self.setLunaLucruPentruExport(opDate, f'avizul {gestoData["documentNo"]}')
+
+        # numerele avizelor vin pe serii distincte per punct de lucru, deci sunt unice in firma
+        nrDoc = gestoData["documentNo"]
+
+        if self.transferExists(nrDoc, opDate):
+            return True
+
+        # fiecare locatie are in Gesto o singura gestiune WinMentor, simbolWinMentorDeliveryNote
+        sursa = gestoData["source"]["name"]
+        destinatie = gestoData["destination"]["name"]
+        capete = (
+            (sursa, gestoData.get("simbolWinMentorDeliveryNote")),
+            (destinatie, gestoData["destination"].get("simbolWinMentorDeliveryNote")),
+        )
+        for locatie, simbol in capete:
+            if simbol in [None, "", "nil"] or simbol not in self.getGestiuni():
+                subject = f"Locatia [{locatie}] nu are gestiune WinMentor pentru avize la {self.companyName}"
+                msg = f"In Gesto, simbolWinMentorDeliveryNote al locatiei {locatie} este [{simbol}], care nu e gestiune in WinMentor. Avizele raman de transmis."
+                if util.report_problem(subject, msg, hours=24):
+                    send_email(subject, msg, location=False)
+
+                return False
+
+        simbGest = capete[0][1]
+        wmGestiune = capete[1][1]
+
+        # verify I have all gesto codes and default gestiuni in WinMentor
+        if not self.productsAreOK(gestoData):
+            self.logger.info("Articole cu coduri nesetate sau gestiuni lipsa, nu adaug")
+            return False
+
+        articoleWMDoc = []
+        for item in gestoData["items"]:
+            wmArticol = self.getProduct(item["winMentorCode"])
+            self.logger.debug("wmArticol: \n{}".format(wmArticol))
+
+            pret = round(item["listPrice"], 2)
+            if not pret:
+                # materiile prime si semifabricatele nu au pret de raft in Gesto; fara pret
+                # nici in WinMentor, intra cu 0
+                pret = wmArticol["PretVCuTVA"] or 0
+
+            articoleWMDoc.append({
+                        "codExternArticol": item["winMentorCode"],
+                        "um": wmArticol["DenUM"],
+                        "cant": item["qty"],
+                        "pret": pret,
+                        "simbGest": simbGest
+                    })
+
+        rc = self.importaTransfer(
+                nrDoc = nrDoc,
+                simbolCarnet = "NTAG",
+                data = opDate,
+                gestiune = wmGestiune,
+                operat = "D",
+                items = articoleWMDoc,
+                observatii = f'Aviz Gesto {nrDoc} {gestoData["source"]["name"]} - {destinatie}',
+                )
+
+        if rc:
+            self.logger.info("SUCCESS: Adaugare transfer din aviz")
         else:
             errors = self.getListaErori()
             self.logger.error(errors)
@@ -1642,6 +1773,8 @@ class WinMentor(object):
                     client_id = 1317
                 else:
                     client_id = gestoData['simbolWinMentorDeliveryNote']
+            elif self.companyName == "SC La Nadiniere SRL":
+                client_id = 1234
 
             if len(articoleWMDoc) > 0:
                 # Creaza comanda
@@ -1795,7 +1928,8 @@ class WinMentor(object):
         # txtWMDoc += "NrDoc={}\n".format(util.getNextDocumentNumber("COM"))
         txtWMDoc += "Operatie=A\n"
         txtWMDoc += "NrDoc={}\n".format(kwargs.get("nrDoc", ""))
-        txtWMDoc += "Agent=212\n"
+        agent = 15 if self.companyName == "SC La Nadiniere SRL" else 212
+        txtWMDoc += f"Agent={agent}\n"
         client = kwargs.get("client", "")
         if client != "":
             txtWMDoc += f"CodClient={client}\n"
@@ -2089,12 +2223,18 @@ class WinMentor(object):
             simbGest = f"MAG_{gestoData['branch_winMentorCode']}"
         elif self.companyName == 'S.C. Kattana Black SRL':
             simbGest = 'ARIES'
+        elif self.companyName == 'SC La Nadiniere SRL':
+            simbGest = f"{gestoData['branch_winMentorCode']}"
         else:
-            1/0
+            raise GestiuneNeconfigurata(
+                f"Intrari din productie: nu stiu gestiunea pentru firma [{self.companyName}], "
+                f"branch [{gestoData['branch']}], cod WinMentor [{gestoData.get('branch_winMentorCode')}]")
 
         wmGestiune = self.matchGestiune(simbGest)
         if wmGestiune is None:
-            self.logger.info("Nu am gasit gestiunea")
+            msg = f"Nu am gasit gestiunea [{simbGest}] in WinMentor"
+            print(msg)
+            self.logger.info(msg)
             return False
 
         # Seteaza luna si anul in WinMentor
@@ -2197,18 +2337,19 @@ class WinMentor(object):
         elif self.companyName == "SC Pan Partener Spedition Arg SRL":
             campPret = "PretReferinta"
             simbGest = f"MAG_{gestoData['simbolWinMentorDeliveryNote']}"
+        elif self.companyName == "SC La Nadiniere SRL":
+            simbGest = gestoData['simbolWinMentorDeliveryNote']
         else:
             1/0
 
         wmGestiune = self.matchGestiune(simbGest)
         if wmGestiune is None:
-            self.logger.info("Nu am gasit gestiunea")
+            self.logger.info(f"Nu am gasit gestiunea [{simbGest}]")
             return False
 
         # Seteaza luna si anul in WinMentor
         opDate = datetime.datetime.fromtimestamp(gestoData["documentDate"], datetime.UTC)
-        if not self.setLunaLucru(opDate.year, opDate.month):
-            return False
+        self.setLunaLucruPentruExport(opDate, f'nota reglare stoc {gestoData["branch"]}')
 
         ignoreCodes = []
 
@@ -2248,14 +2389,19 @@ class WinMentor(object):
             if int(item["code"]) in ignoreCodes:
                 continue
 
-            wmArticol = self.getProduct(item["name2"])
+            if self.companyName == "SC La Nadiniere SRL":
+                codExternArticol = item["winMentorCode"]
+            else:
+                codExternArticol = item["name2"]
+
+            wmArticol = self.getProduct(codExternArticol)
             self.logger.debug("wmArticol: \n{}".format(wmArticol))
 
             pret = item["listPrice"]
             # pret = wmArticol[campPret]
 
             articoleWMDoc.append({
-                        "codExternArticol": item["name2"],
+                        "codExternArticol": codExternArticol,
                         "um": wmArticol["DenUM"],
                         "cant": abs(item["qty"]),
                         "pret": pret,
@@ -2272,7 +2418,7 @@ class WinMentor(object):
         else:
             simbol_carnet_NIR = "NIR_G"
 
-        if self.companyName == "SC Pan Partener Spedition Arg SRL":
+        if self.companyName in ["SC Pan Partener Spedition Arg SRL", "SC La Nadiniere SRL"]:
             nrDoc = int(gestoData["simbolWinMentorReception"]) * 10000000 + gestoData["documentNo"]
         else:
             nrDoc = int(gestoData["branch"][:2]) * 10000000 + gestoData["documentNo"]
@@ -2306,6 +2452,84 @@ class WinMentor(object):
         return True
 
 
+    @decorators.time_log
+    def addBonConsumFromScrap(self, gestoData):
+        if len(gestoData["items"]) == 0:
+            self.logger.info(f'Nu am nici un produs pe {gestoData["type"]}')
+            return True
+
+        # Get gestiune in WinMentor; gestoData e o operatie din Gesto (/operations/), nu un
+        # report_data, deci gestiunea vine din simbolWinMentorDeliveryNote al locatiei, ca la
+        # addTransferDinAviz - nu din branch_winMentorCode, care exista doar in report_data
+
+        if self.companyName == "SC Pan Partener Spedition Arg SRL":
+            simbGest = f"MAG_{gestoData['simbolWinMentorDeliveryNote']}"
+        elif self.companyName == 'S.C. Kattana Black SRL':
+            simbGest = 'ARIES'
+        elif self.companyName == 'SC La Nadiniere SRL':
+            simbGest = gestoData['simbolWinMentorDeliveryNote']
+        else:
+            raise GestiuneNeconfigurata(
+                f"Bon de consum din rebut: nu stiu gestiunea pentru firma [{self.companyName}], "
+                f"branch [{gestoData['branch']}], simbolWinMentorDeliveryNote [{gestoData.get('simbolWinMentorDeliveryNote')}]")
+
+        if simbGest in [None, "", "nil"] or simbGest not in self.getGestiuni():
+            subject = f"Locatia [{gestoData['branch']}] nu are gestiune WinMentor pentru rebuturi la {self.companyName}"
+            msg = f"In Gesto, simbolWinMentorDeliveryNote al locatiei {gestoData['branch']} este [{simbGest}], care nu e gestiune in WinMentor. Rebutul ramane de transmis."
+            if util.report_problem(subject, msg, hours=24):
+                send_email(subject, msg, location=False)
+
+            return False
+
+        wmGestiune = self.matchGestiune(simbGest)
+        if wmGestiune is None:
+            self.logger.info("Nu am gasit gestiunea")
+            return False
+
+        # Seteaza luna si anul in WinMentor
+        opDate = datetime.datetime.fromtimestamp(gestoData["documentDate"], datetime.UTC)
+        self.setLunaLucruPentruExport(opDate, f'bon de consum din rebut {gestoData["branch"]}')
+
+        # verify I have all gesto codes and default gestiuni in WinMentor
+        if not self.productsAreOK(gestoData):
+            self.logger.info("Articole cu coduri nesetate sau gestiuni lipsa, nu adaug")
+            return False
+
+        # Get lista articole from gesto, create array of articole pentru bonul de consum
+        articoleWMDoc = []
+        for item in gestoData["items"]:
+            wmArticol = self.getProduct(item["winMentorCode"])
+            self.logger.debug("wmArticol: \n{}".format(wmArticol))
+
+            articoleWMDoc.append({
+                        "codExternArticol": item["winMentorCode"],
+                        "um": wmArticol["DenUM"],
+                        "cant": abs(item["qty"]),
+                        "pret": item["listPrice"],
+                        "simbGest": simbGest,
+                        "tip_contabil": None,
+                    })
+
+        msgs = [gestoData["category"], gestoData["details"], gestoData["branch"]]
+        observatii = ", ".join([msg for msg in msgs if msg not in [None, "", "nil"]])
+
+        rc = self.addBonConsum(
+                data = opDate,
+                simbolCarnet = "BC_G",
+                observatii = observatii,
+                gestiune = wmGestiune,
+                items = articoleWMDoc,
+                operat = "D",
+                )
+
+        if rc:
+            self.logger.info("SUCCESS: Adaugare BonConsum din rebut")
+        else:
+            self.logger.error(repr(self.getListaErori()))
+
+        return rc
+
+
     def importaMonetare(self, **kwargs):
         '''
         @param items: array produse; fiecare produs e un dict cu urmatoarele posibile chei:
@@ -2331,21 +2555,7 @@ class WinMentor(object):
 
         self.logger.info(f"{kwargs=}")
 
-        if self.companyName in ["SC Pan Partener Spedition Arg SRL", ]:
-            branch_winMentorCode = kwargs.get("branch_winMentorCode")
-            if int(branch_winMentorCode) < 4862:
-                monetarCasa = f"MAGAZIN {branch.upper()}"
-            else:
-                monetarCasa = f"MAGAZIN MIOVENI"
-        else:
-            monetarCasa = util.getCfgVal("winmentor", "monetareCasaDefault")
-
-            self.logger.info("branch: {}".format(branch))
-
-            if util.cfg_has_option("monetareCasa", branch):
-                monetarCasa = util.getCfgVal("monetareCasa", branch)
-
-        self.logger.info(f"{monetarCasa=}")
+        monetarCasa = kwargs["casa"]
 
         items = kwargs.get("items", [])
 
@@ -2394,12 +2604,22 @@ class WinMentor(object):
         txtWMDoc += "CARD={}\n".format(card_sum)
         txtWMDoc += "BONVALORIC={}\n".format(payment["food vouchers"] if "food vouchers" in payment else 0)
 
+        # tot ce nu are camp propriu (ex. bonapp) merge la "Alte metode"; altfel WinMentor
+        # l-ar socoti numerar, fiindca numerarul e restul pana la total
+        alte = {k: v for k, v in payment.items()
+                if k.lower() not in ("cash", "bank transfer", "food vouchers") and 'card' not in k.lower()}
+        if alte:
+            self.logger.info(f"ALTEMETODE din: {alte}")
+        txtWMDoc += "ALTEMETODE={}\n".format(round(sum(alte.values()), 2))
+
         if self.companyName in ["SC Pan Partener Spedition Arg SRL", ]:
             txtWMDoc += "Observatii={}\n".format(pos)
         else:
             txtWMDoc += "Observatii={}\n".format(branch)
-        txtWMDoc += "Discount={}\n".format(0)
-        txtWMDoc += "TVADiscount={}\n".format(0)
+        # (valoare, TVA, {cota: (valoare cu TVA, din care TVA)}); detaliat in [MONETAR_1_DetaliiDiscount]
+        discValoare, discTVA, discount = kwargs.get("discount") or (0, 0, {})
+        txtWMDoc += "Discount={:.2f}\n".format(discValoare)
+        txtWMDoc += "TVADiscount={:.2f}\n".format(discTVA)
 
         # Adauga items in monetar
         txtWMDoc += "\n[Items_{}]\n".format(1)
@@ -2435,6 +2655,11 @@ class WinMentor(object):
                 self.logger.debug("idx: {}".format(prodIdx[key]))
                 txtWMDoc += "Item_{}={}\n".format(prodIdx[key], txtProd) # items start at 1
 
+        if discount:
+            txtWMDoc += "\n[MONETAR_1_DetaliiDiscount]\n"
+            for cota, (valoare, tva) in sorted(discount.items()):
+                txtWMDoc += "TVA_{}={:.2f};{:.2f}\n".format(cota, valoare, tva)
+
         self.logger.debug("txtWMDoc: \n{}".format(txtWMDoc))
 
         fact = txtWMDoc.split("\n")
@@ -2448,6 +2673,119 @@ class WinMentor(object):
         rc = self._stat.ImportaMonetare()
 
         return (rc == 1)
+
+
+    def getMonetarCasa(self, branch, branch_winMentorCode):
+        """Casa de marcat din WinMentor pe care intra monetarul magazinului.
+
+        None daca magazinul nu are casa in [monetareCasa] sau are inca placeholder-ul: atunci
+        adaug intrarea in config_local.ini si cer completarea, iar monetarul ramane in
+        exportProblems pana e setata. O casa ghicita ar pica oricum in WinMentor
+        ("Nu gasesc casa sau numarul de cont precizat in baza de date")."""
+        if self.companyName in ["SC Pan Partener Spedition Arg SRL", ]:
+            if int(branch_winMentorCode) < 4862:
+                return f"MAGAZIN {branch.upper()}"
+            return "MAGAZIN MIOVENI"
+
+        if util.cfg_has_option("monetareCasa", branch):
+            casa = util.getCfgVal("monetareCasa", branch).strip()
+            if casa and not casa.upper().startswith(util.DE_COMPLETAT):
+                self.logger.info(f"monetarCasa={casa!r}")
+                return casa
+            adaugat = False
+        else:
+            util.cfg_add_option("monetareCasa", branch, f"{util.DE_COMPLETAT}_CASA_{branch.upper()}")
+            adaugat = True
+
+        txt = (
+            f"Monetarul magazinului {branch} nu poate fi exportat: casa de marcat nu e setata.\n"
+            f"{'Am adaugat' if adaugat else 'Exista deja'} in config_local.ini, sectiunea [monetareCasa], "
+            f"intrarea \"{branch} = {util.DE_COMPLETAT}...\".\n"
+            "Inlocuiti valoarea cu numele exact al casei din WinMentor; monetarul ramane in "
+            "exportProblems si se reincearca automat dupa completare."
+        )
+        self.logger.warning(txt)
+        util.report_problem(f"Monetar {branch}: casa de marcat nesetata in config_local.ini", txt, hours=2)
+        return None
+
+
+    def discountMonetar(self, gestoData):
+        """Discountul pe bon: (valoare cu TVA, din care TVA, {cota: (valoare cu TVA, din care TVA)}).
+
+        Gesto il trimite gata calculat in "discount"; pentru JSON-urile fara camp (rapoarte
+        generate inainte sa existe) il deduc din raportul Z, cum faceam pana acum."""
+        disc = gestoData.get("discount")
+        if disc is None:
+            pe_cote = self.discountMonetarDinZ(gestoData)
+            return (round(sum(v for (v, t) in pe_cote.values()), 2),
+                    round(sum(t for (v, t) in pe_cote.values()), 2),
+                    pe_cote)
+
+        pe_cote = {d["vat"]: (d["value"], d["vat_value"]) for d in disc.get("by_vat") or [] if d["value"]}
+        valoare, tva = disc.get("value") or 0, disc.get("vat_value") or 0
+
+        # WinMentor ia totalul din Discount/TVADiscount; defalcarea doar il detaliaza, deci
+        # o nepotrivire nu blocheaza exportul, dar trebuie stiuta
+        if pe_cote and (abs(sum(v for (v, t) in pe_cote.values()) - valoare) > 0.01
+                        or abs(sum(t for (v, t) in pe_cote.values()) - tva) > 0.01):
+            txt = (f"Monetar {gestoData['branch']} {gestoData['dateBeginHuman'][:10]} {gestoData.get('pos_name')}: "
+                   f"discountul pe cote nu se aduna la total.\n{disc}")
+            self.logger.warning(txt)
+            util.report_problem(f"Monetar {gestoData['branch']}: discount pe cote inconsistent", txt, hours=2)
+
+        self.logger.info(f"discount monetar (Gesto): {valoare} / TVA {tva} / {pe_cote}")
+        return (valoare, tva, pe_cote)
+
+
+    def discountMonetarDinZ(self, gestoData):
+        """Discountul pe bon dedus din raportul Z, pe cote de TVA: {cota: (valoare cu TVA, din care TVA)}.
+
+        Articolele din Gesto au doar discountul pe linie (opVal); discountul pe bon se vede
+        numai in raportul Z (cash_register_report), deci il deduc ca diferenta, pe fiecare cota,
+        intre opVal-ul articolelor si totalul fiscal. Sloturile VATn ale casei nu spun ce cota
+        au, asa ca o calculez din TVA / baza. La date care nu se leaga intorc {} (discount 0,
+        ca inainte) si anunt, in loc sa trimit un discount ghicit."""
+        crr = gestoData.get("cash_register_report")
+        if not crr:
+            return {}
+
+        opVal = {}
+        for item in gestoData["items"]:
+            opVal[item["vat"]] = opVal.get(item["vat"], 0) + item["opVal"]
+
+        fiscal = {}
+        for n in range(1, 9):
+            total = float(crr.get(f"VAT{n}_total", 0) or 0)
+            tva = float(crr.get(f"VAT{n}_amount_total", 0) or 0)
+            if total == 0:
+                continue
+            cota = min(opVal, key=lambda c: abs(c - 100 * tva / (total - tva))) if total != tva else None
+            if cota is None or abs(cota - 100 * tva / (total - tva)) > 0.5:
+                fiscal = None
+                break
+            fiscal[cota] = fiscal.get(cota, 0) + total
+
+        ret = {}
+        if fiscal is not None and set(fiscal) == set(opVal):
+            for cota, total in fiscal.items():
+                disc = round(opVal[cota] - total, 2)
+                if disc < 0:
+                    ret = None
+                    break
+                if disc > 0:
+                    ret[cota] = (disc, round(disc * cota / (100 + cota), 2))
+
+        if fiscal is None or set(fiscal) != set(opVal) or ret is None:
+            txt = (f"Monetar {gestoData['branch']} {gestoData['dateBeginHuman'][:10]} {gestoData.get('pos_name')}: "
+                   f"raportul Z nu se leaga de articole, trimit fara discount.\n"
+                   f"articole (opVal pe cote): { {c: round(v, 2) for c, v in opVal.items()} }\n"
+                   f"raport Z: {crr}")
+            self.logger.warning(txt)
+            util.report_problem(f"Monetar {gestoData['branch']}: discount necalculabil", txt, hours=2)
+            return {}
+
+        self.logger.info(f"discount monetar: {ret}")
+        return ret
 
 
     @decorators.time_log
@@ -2482,6 +2820,10 @@ class WinMentor(object):
 
         if not self.productsAreOK(gestoData):
             self.logger.info("Monetarul are articole cu coduri nesetate sau gestiuni lipsa, nu adaug")
+            return False
+
+        monetarCasa = self.getMonetarCasa(gestoData["branch"], gestoData["branch_winMentorCode"])
+        if monetarCasa is None:
             return False
 
        #  Get lista articole from gesto, create array of articole pentru factura
@@ -2593,7 +2935,8 @@ class WinMentor(object):
                     items = articoleWMDoc,
                     payment = gestoData["payment"],
                     branch = gestoData["branch"],
-                    branch_winMentorCode = gestoData["branch_winMentorCode"],
+                    casa = monetarCasa,
+                    discount = self.discountMonetar(gestoData),
                     pos = gestoData["pos_name"],
                     clientsNo = gestoData["clientsNo"] if gestoData["clientsNo"] not in ("nil", None) else 0,
                     )
@@ -3000,6 +3343,8 @@ class WinMentor(object):
             simbGest = f"MAG_{gestoData['branch_winMentorCode']}"
         elif self.companyName == 'S.C. Kattana Black SRL':
             simbGest = 'ARIES'
+        elif self.companyName == 'SC La Nadiniere SRL':
+            simbGest = f"{gestoData['branch_winMentorCode']}"
         else:
             1/0
 

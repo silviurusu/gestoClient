@@ -157,6 +157,43 @@ def cfg_has_section(section):
     return cfg.has_section(section)
 
 
+# valoare pusa automat in ini pana o completeaza cineva; orice valoare care incepe asa e nesetata
+DE_COMPLETAT = "DE_COMPLETAT"
+
+
+def cfg_add_option(section, option, value):
+    """Adauga `option = value` in config_local.ini, la sfarsitul sectiunii (creata daca lipseste).
+
+    Editeaza textul, nu trece prin ConfigParser.write, care ar sterge comentariile.
+    latin-1 face drumul dus-intors pe orice octeti, deci nu strica diacriticele din fisier."""
+    cfg_file_name = 'config_local.ini'
+
+    with open(cfg_file_name, encoding='latin-1', newline='') as f:
+        text = f.read()
+
+    eol = '\r\n' if '\r\n' in text else '\n'
+    lines = text.splitlines()
+    new_line = f"{option} = {value}"
+
+    header = f"[{section.lower()}]"
+    start = next((i for i, l in enumerate(lines) if l.strip().lower() == header), None)
+
+    if start is None:
+        while lines and not lines[-1].strip():
+            lines.pop()
+        lines += ["", f"[{section}]", new_line]
+    else:
+        end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith('[')), len(lines))
+        # dupa ultimul rand nevid al sectiunii, ca sa nu se lipeasca de sectiunea urmatoare
+        last = max([i for i in range(start, end) if lines[i].strip()])
+        lines.insert(last + 1, new_line)
+
+    with open(cfg_file_name, 'w', encoding='latin-1', newline='') as f:
+        f.write(eol.join(lines) + eol)
+
+    logger.info(f"config_local.ini: adaugat [{section}] {new_line}")
+
+
 @decorators.time_log
 def getCfgVal(section, varName, retType=None):
     cfg_file_name = 'config_local.ini'
